@@ -94,6 +94,24 @@ public enum MoneyMCP {
         let limit = try pageValue(args, "limit", fallback: 14, range: 1...30)
         var sample = doc
         if let settings = args["settings"] { try updateACF(settings, doc: &sample) }
+        if let scenario = args["largeExpense"] {
+            let date = try checkedDate(scenario)
+            guard date >= today, date <= Dates.addDays(today, 120) else {
+                throw Invalid("試算の大型支出は今日から120日以内の日付を指定してください。")
+            }
+            var record = LargeExpensePlan(id: "mcp-scenario")
+            record.name = try text(scenario, "name", fallback: "ChatGPTの試算")
+            record.date = date
+            record.amount = try amount(scenario)
+            record.paymentMethod = try text(scenario, "paymentMethod", fallback: "other")
+            record.paymentId = try text(scenario, "paymentId", fallback: "")
+            try validatePayment(record.paymentMethod, id: record.paymentId, doc: sample)
+            record.linkedBankId = sample.paymentBankId(method: record.paymentMethod, id: record.paymentId)
+            record.priority = "required"
+            record.category = "その他"
+            sample.largeExpensePlans = sample.largeExpensePlans + [record]
+            try updateACF(.object(["includeRequiredLargeExpenses": .bool(true)]), doc: &sample)
+        }
         let result: AcfForecast
         if let plan = args["plan"] {
             guard let days = plan.objectValue, days.count <= 100 else { throw Invalid("支出予定は100日まで指定できます。") }
@@ -127,7 +145,7 @@ public enum MoneyMCP {
         let end = offset + rows.count
         return .object([
             "currency": .string("JPY"), "today": .string(today),
-            "simulation": .bool(args["settings"] != nil || args["plan"] != nil),
+            "simulation": .bool(args["settings"] != nil || args["plan"] != nil || args["largeExpense"] != nil),
             "end": .string(result.endDate), "budgetEnd": .string(result.budgetEnd),
             "settings": .object(sample.acfStoredSettings.json), "status": .string(result.status),
             "remainingToday": .number(result.remainingToday), "safeCashBudget": .number(result.safeCashBudget),
@@ -191,6 +209,33 @@ public enum MoneyMCP {
             guard doc.transactions.contains(where: { $0.id == id }) else { throw Invalid("支出が見つかりません。") }
             doc.deleteTransaction(id, now: now, today: today)
             return .string(id)
+        case "create_bank", "update_bank":
+            let old = operation == "update_bank" ? doc.bank(try text(args, "id")) : nil
+            guard operation == "create_bank" || old != nil else { throw Invalid("口座が見つかりません。") }
+            var bank = old ?? Bank(id: MoneyDocument.uid("bank", now: now), name: "")
+            bank.name = try text(args, "name", fallback: bank.name.isEmpty ? nil : bank.name)
+            bank.label = try text(args, "label", fallback: bank.label)
+            if let threshold = try optionalAmount(args, "threshold") { bank.threshold = threshold }
+            doc.banks = old == nil ? doc.banks + [bank] : doc.banks.map { $0.id == bank.id ? bank : $0 }
+            if args["amount"] != nil {
+                doc.reconcileBankBalance(bank.id, balance: try amount(args, range: -1_000_000_000...1_000_000_000),
+                                         memo: "ChatGPTで残高を更新", now: now, today: today)
+            }
+            return .string(bank.id)
+        case "create_card", "update_card":
+            return try editCard(operation, args: args, doc: &doc, now: now)
+        case "create_debit_card", "update_debit_card":
+            let old = operation == "update_debit_card" ? doc.debit(try text(args, "id")) : nil
+            guard operation == "create_debit_card" || old != nil else { throw Invalid("デビットカードが見つかりません。") }
+            let bank = try text(args, "bankId", fallback: old?.bankId)
+            guard doc.bank(bank) != nil else { throw Invalid("紐づける口座を確認してください。") }
+            var debit = old ?? DebitCard(id: MoneyDocument.uid("debit", now: now), name: "", bankId: bank)
+            debit.name = try text(args, "name", fallback: old?.name)
+            debit.bankId = bank
+            doc.debitCards = old == nil ? doc.debitCards + [debit] : doc.debitCards.map { $0.id == debit.id ? debit : $0 }
+            return .string(debit.id)
+        case "create_employer", "update_employer":
+            return try editEmployer(operation, args: args, doc: &doc, now: now)
         case "reconcile_bank":
             let id = try text(args, "id")
             guard doc.bank(id) != nil else { throw Invalid("口座が見つかりません。") }
@@ -226,6 +271,19 @@ public enum MoneyMCP {
             return .string(id)
         case "create_salary", "update_salary":
             return try salary(operation, args: args, doc: &doc, now: now)
+        case "set_daily_goal", "set_monthly_goal":
+            let kind: GoalPlan.Kind = operation == "set_daily_goal" ? .daily : .monthly
+            let key = kind == .daily ? try checkedDate(args) : try text(args, "month")
+            guard kind == .daily || (Dates.isYM(key) && key >= String(today.prefix(7))) else {
+                throw Invalid("対象月は今月以降をYYYY-MMで指定してください。")
+            }
+            var draft = doc.createGoalPlan(kind, key, today: today)
+            draft.total = try amount(args)
+            draft.categories = doc.scaleGoalCategories(draft.categories, total: draft.total, unit: kind == .daily ? 100 : 500)
+            if kind == .monthly { doc.goalEnsureDaily(&draft, force: true, today: today) }
+            do { try doc.commitGoalPlan(draft, now: now, today: today) }
+            catch let problem as GoalError { throw Invalid(problem.localizedDescription) }
+            return .string(key)
         case "apply_acf_budget":
             let month = try text(args, "month")
             guard Dates.isYM(month) else { throw Invalid("対象月をYYYY-MMで指定してください。") }
@@ -390,6 +448,66 @@ public enum MoneyMCP {
         record.paymentId = payment
         record.category = try text(args, "category", fallback: record.category)
         doc.fixedPayments = list.contains { $0.id == record.id } ? list.map { $0.id == record.id ? record : $0 } : list + [record]
+        return .string(record.id)
+    }
+
+    private static func editCard(_ operation: String, args: JSONValue, doc: inout MoneyDocument, now: Date) throws -> JSONValue {
+        let old = operation == "update_card" ? doc.card(try text(args, "id")) : nil
+        guard operation == "create_card" || old != nil else { throw Invalid("カードが見つかりません。") }
+        let name = try text(args, "name", fallback: old?.name)
+        var card = old ?? Card(id: MoneyDocument.uid("card", now: now), name: name)
+        card.name = name
+        card.company = try text(args, "company", fallback: card.company)
+        card.bankId = try text(args, "bankId", fallback: card.bankId)
+        guard card.bankId.isEmpty || doc.bank(card.bankId) != nil else { throw Invalid("引落口座を確認してください。") }
+        if let limit = try optionalAmount(args, "creditLimit") { card.limit = limit }
+        if args["closingType"] != nil || args["closingDay"] != nil {
+            let closing = try text(args, "closingType", fallback: "day")
+            switch closing {
+            case "month_end": card.closingDay = .monthEnd
+            case "unset": card.closingDay = nil
+            case "day":
+                let day = try pageValue(args, "closingDay", fallback: 0, range: 1...31)
+                guard day > 0 else { throw Invalid("締め日を1〜31で指定してください。") }
+                card.closingDay = .day(day)
+            default: throw Invalid("締め日の種類を確認してください。")
+            }
+        }
+        if args["dueDay"] != nil {
+            let day = try pageValue(args, "dueDay", fallback: 0, range: 0...31)
+            card.dueDay = day > 0 ? day : nil
+        }
+        doc.cards = old == nil ? doc.cards + [card] : doc.cards.map { $0.id == card.id ? card : $0 }
+        return .string(card.id)
+    }
+
+    private static func editEmployer(_ operation: String, args: JSONValue, doc: inout MoneyDocument, now: Date) throws -> JSONValue {
+        let old = operation == "update_employer" ? doc.employer(try text(args, "id")) : nil
+        guard operation == "create_employer" || old != nil else { throw Invalid("勤務先が見つかりません。") }
+        var record = old ?? Employer(json: .object([:]))
+        if old == nil {
+            record.id = MoneyDocument.uid("emp", now: now)
+            record.payType = "month_end"
+            record.payMonthOffset = 1
+        }
+        record.name = try text(args, "name", fallback: old?.name)
+        if let hourly = try optionalAmount(args, "hourly") { record.hourly = hourly }
+        if let transport = try optionalAmount(args, "transport") { record.transport = transport }
+        if let transportCap = try optionalAmount(args, "transportCap") { record.transportCap = transportCap }
+        record.transportUnit = try text(args, "transportUnit", fallback: record.transportUnit.isEmpty ? "per_shift" : record.transportUnit)
+        record.closingType = try text(args, "closingType", fallback: record.closingType)
+        record.closingDay = try pageValue(args, "closingDay", fallback: record.closingDay, range: 1...31)
+        record.payType = try text(args, "payType", fallback: record.payType)
+        record.payDay = try pageValue(args, "dueDay", fallback: record.payDay, range: 1...31)
+        record.payMonthOffset = try pageValue(args, "payMonthOffset", fallback: record.payMonthOffset, range: 0...3)
+        record.bankId = try text(args, "bankId", fallback: record.bankId)
+        guard ["per_shift", "monthly"].contains(record.transportUnit),
+              record.closingType == "month_end" || (record.closingType == "day" && (1...31).contains(record.closingDay)),
+              record.payType == "month_end" || (record.payType == "day" && (1...31).contains(record.payDay)),
+              record.bankId.isEmpty || doc.bank(record.bankId) != nil else {
+            throw Invalid("交通費・締め日・給料日・入金先を確認してください。")
+        }
+        doc.employers = old == nil ? doc.employers + [record] : doc.employers.map { $0.id == record.id ? record : $0 }
         return .string(record.id)
     }
 
