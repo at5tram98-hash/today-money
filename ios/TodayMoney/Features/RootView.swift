@@ -113,6 +113,10 @@ struct RootView: View {
             #endif
             if lockEnabled { locked = true; unlock() }
         }
+        .task(id: launched && phase == .active && !locked && model.chatGPT.enabled) {
+            guard launched, phase == .active, !locked, model.chatGPT.enabled else { return }
+            await model.chatGPT.keepConnected(model: model) { phase == .active && !locked }
+        }
         .onChange(of: phase) { _, p in
             if p == .active { model.runScheduled(); Task { await Notifications.reschedule(doc: model.doc) } }
             // 再ロック：バックグラウンドにいた時間が設定以上ならロック（Web 版 security.relock）

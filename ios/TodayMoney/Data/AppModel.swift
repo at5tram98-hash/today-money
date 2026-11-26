@@ -15,6 +15,7 @@ final class AppModel {
     /// 画面の再描画のきっかけ（保存のたびに増える）
     private(set) var revision = 0
 
+    let chatGPT = ChatGPTBridge()
     private let context: ModelContext?
     static let snapshotLimit = 20
 
@@ -84,9 +85,15 @@ final class AppModel {
             try mutate(&next)
             guard next != before else { return true }
             snapshot(before, reason: reason)
+            do {
+                try saveDocument(next)
+            } catch {
+                context?.rollback()
+                throw error
+            }
             undoBase = before; undoReason = reason; undoAt = Date()
             doc = next
-            persist()
+            publish()
             if !silent { Feedback.play(reason.contains("削除") ? .delete : .success) }
             return true
         } catch let e as StatementError {
@@ -171,24 +178,55 @@ final class AppModel {
         }
     }
 
+    func applyChatGPT(_ tool: String, arguments: JSONValue) throws -> JSONValue {
+        guard context != nil, Self.containerFailure == nil else { throw MoneyMCP.Invalid("端末に記録を保存できません。") }
+        guard arguments["revision"]?.stringValue == ChatGPTBridge.revision(doc) else {
+            throw MoneyMCP.Invalid("iPhoneのデータが変わりました。最新の情報を読み込んでから変更してください。")
+        }
+        let before = doc
+        var result = JSONValue.null
+        var validation: MoneyMCP.Invalid?
+        let saved = change("ChatGPTで変更") { document, now, today in
+            do {
+                result = try MoneyMCP.edit(tool, args: arguments, doc: &document, now: now, today: today)
+            } catch let problem as MoneyMCP.Invalid {
+                validation = problem
+                throw problem
+            }
+        }
+        if let validation { throw validation }
+        guard saved else { throw MoneyMCP.Invalid("MyMoneyの保存処理を完了できませんでした。") }
+        if doc != before { done("ChatGPTからの変更を保存しました") }
+        return .object(["result": result, "revision": .string(ChatGPTBridge.revision(doc))])
+    }
+
     private func persist() {
+        do {
+            try saveDocument(doc)
+            publish()
+        } catch {
+            context?.rollback()
+            errorMessage = "端末に保存できませんでした。（\(error.localizedDescription)）"
+        }
+    }
+
+    private func publish() {
         revision += 1
         Feedback.settings = doc.feedbackSettings
         Notifications.scheduleSoon(doc: doc)
         QuickActions.update(doc: doc)
         WidgetBridge.publish(doc: doc)
+    }
+
+    private func saveDocument(_ document: MoneyDocument) throws {
         guard let context else { return }
-        let data = doc.exportJSON().data
-        do {
-            if let stored = try context.fetch(FetchDescriptor<StoredDocument>(predicate: #Predicate { $0.key == "main" })).first {
-                stored.json = data; stored.updatedAt = .now
-            } else {
-                context.insert(StoredDocument(json: data))
-            }
-            try context.save()
-        } catch {
-            errorMessage = "端末に保存できませんでした。（\(error.localizedDescription)）"
+        let data = document.exportJSON().data
+        if let stored = try context.fetch(FetchDescriptor<StoredDocument>(predicate: #Predicate { $0.key == "main" })).first {
+            stored.json = data; stored.updatedAt = .now
+        } else {
+            context.insert(StoredDocument(json: data))
         }
+        try context.save()
     }
 
     private func snapshot(_ d: MoneyDocument, reason: String) {

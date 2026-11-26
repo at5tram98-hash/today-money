@@ -1,0 +1,19 @@
+name: MyMoney iOS MCP verification
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'worker/mcp/**'
+      - '.github/workflows/mymoney-ios-mcp.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version
+      - run: swift test --package-path ios/Packages/TodayMoneyCore
+      - run: xcodebuild -project ios/TodayMoney.xcodeproj -scheme TodayMoney -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - run: node --test worker/mcp/index.test.mjs
