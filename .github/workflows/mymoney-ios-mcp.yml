@@ -11,11 +11,21 @@ jobs:
   verify:
     runs-on: xcode-27
     timeout-minutes: 20
+    env:
+      TZ: Asia/Tokyo
     steps:
       - uses: actions/checkout@v4
       - run: xcodebuild -version
       - run: swift test --package-path ios/Packages/TodayMoneyCore
       - run: xcodebuild -project ios/TodayMoney.xcodeproj -scheme TodayMoney -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - run: node --test worker/mcp/index.test.mjs
       - name: Check publicly deployed OAuth discovery and authorization boundary
         run: |
