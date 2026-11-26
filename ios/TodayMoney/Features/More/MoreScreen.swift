@@ -30,6 +30,7 @@ struct MoreScreen: View {
                 } header: { Text("登録") } footer: { Text("口座・カード・勤務先の追加と編集はここで行います。") }
                 Section("連携") {
                     row("Gmail連携", "envelope.badge.fill", .red, gmailStatus) { GmailSettingsView() }
+                    row("ChatGPT連携", "link", .teal, model.chatGPT.connected ? "接続中" : "") { ChatGPTSettingsView() }
                 }
                 Section("お金") {
                     row("カテゴリ", "square.grid.2x2.fill", .orange, "\(doc.categories.count)件") { CategoriesView() }

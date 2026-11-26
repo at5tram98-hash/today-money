@@ -1,0 +1,37 @@
+name: MyMoney iOS MCP verification
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'worker/mcp/**'
+      - '.github/workflows/mymoney-ios-mcp.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      TZ: Asia/Tokyo
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version
+      - run: swift test --package-path ios/Packages/TodayMoneyCore
+      - run: xcodebuild -project ios/TodayMoney.xcodeproj -scheme TodayMoney -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test worker/mcp/index.test.mjs
+      - name: Check publicly deployed OAuth discovery and authorization boundary
+        run: |
+          endpoint=https://today-money-mcp.at5tram98.workers.dev
+          curl --fail --silent --show-error --retry 3 "$endpoint/.well-known/oauth-authorization-server" |
+            jq -e --arg endpoint "$endpoint" '.issuer == $endpoint and .client_id_metadata_document_supported == true'
+          curl --fail --silent --show-error --retry 3 "$endpoint/.well-known/oauth-protected-resource/mcp" |
+            jq -e --arg endpoint "$endpoint/mcp" '.resource == $endpoint'
+          test "$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$endpoint/mcp")" = 401

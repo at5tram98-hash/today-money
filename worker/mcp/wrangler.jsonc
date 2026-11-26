@@ -1,0 +1,26 @@
+{
+  "name": "today-money-mcp",
+  "main": "index.mjs",
+  "compatibility_date": "2026-11-26",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "ORIGIN": "https://today-money-mcp.at5tram98.workers.dev"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "RELAY",
+        "class_name": "MoneyRelay"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "MoneyRelay"
+      ]
+    }
+  ]
+}
