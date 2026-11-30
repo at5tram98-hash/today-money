@@ -20,6 +20,9 @@ public struct MoneyDocument: Equatable, Sendable {
     }
     public init(data: Data) throws { try self.init(json: try JSONValue.parse(data)) }
 
+    /// 端末に保存する形（書き出しの日時などを付けない。読み戻すと同じものになる）
+    public var storageData: Data { JSONValue.object(root).data }
+
     /// Web 版のバックアップと同じ形（backupMeta つき）で書き出す
     public func exportJSON(exportedAt: Date = Date()) -> JSONValue {
         var o = root

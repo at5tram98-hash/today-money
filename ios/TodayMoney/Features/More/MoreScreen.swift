@@ -30,6 +30,7 @@ struct MoreScreen: View {
                 } header: { Text("登録") } footer: { Text("口座・カード・勤務先の追加と編集はここで行います。") }
                 Section("連携") {
                     row("Gmail連携", "envelope.badge.fill", .red, gmailStatus) { GmailSettingsView() }
+                    row("ChatGPT連携", "link", .indigo, MoneyChatGPTConnection.shared.connected ? "接続済み" : "未接続") { MoneyChatGPTView() }
                 }
                 Section("お金") {
                     row("カテゴリ", "square.grid.2x2.fill", .orange, "\(doc.categories.count)件") { CategoriesView() }
@@ -55,6 +56,7 @@ struct MoreScreen: View {
                     row("セキュリティ", "lock.fill", .gray, lockEnabled ? "ロック ON" : "ロック OFF") { SecuritySettingsView() }
                     row("一般", "gearshape.fill", .gray, "") { GeneralSettingsView() }
                     row("ヘルプ", "questionmark.circle.fill", .teal, "") { HelpView() }
+                    row("実験的な機能", "flask.fill", .purple, "") { BetaSettingsView() }
                 }
                 Section("データ") {
                     row("データとバックアップ", "externaldrive.fill", .gray, "") { DataSettingsView() }
@@ -70,14 +72,8 @@ struct MoreScreen: View {
 
     private var profileName: String { str(model.doc["profile"]?["name"]) }
     private var unreadNotices: Int { NoticesView.visible(model.doc, today: model.today).filter { $0["read"]?.boolValue != true }.count }
-    /// Web 版 gmailStatusLabel
-    private var gmailStatus: String {
-        let g = model.doc["gmailSettings"]
-        if !str(g?["refreshToken"]).isEmpty || !str(g?["accessToken"]).isEmpty {
-            return str(g?["emailAddress"]).isEmpty ? "接続中" : "\(str(g?["emailAddress"])) 接続中"
-        }
-        return str(g?["clientId"]).isEmpty ? "初期設定が必要" : "未接続"
-    }
+    /// メール取引センターと同じ判定（キーチェーン・iOS 用クライアントID・最後の結果。監査 B08）
+    private var gmailStatus: String { GmailService.shared.connectionState(model.doc).label }
 
     private func row<D: View>(_ title: String, _ sym: String, _ color: Color, _ value: String, @ViewBuilder dest: @escaping () -> D) -> some View {
         NavigationLink(destination: dest) {
@@ -342,6 +338,13 @@ struct NotificationSettingsView: View {
             } header: { Text("アプリ内のお知らせ") } footer: {
                 Text("「その他 › システムのお知らせ」に出す内容です（Web 版と同じ設定）。「おすすめ」ではカード引落日の当日にも知らせます。")
             }
+            if let r = Notifications.lastResult {
+                Section {
+                    if !r.authorized { Label("通知が許可されていないため、予約していません", systemImage: "bell.slash").foregroundStyle(.red) }
+                    else if r.failed > 0 { Label("予約できなかった通知が \(r.failed)件あります", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    else { Label("予定どおり \(r.scheduled)件を予約しました", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                } footer: { Text("最後の予約：\(r.at.formatted(date: .abbreviated, time: .shortened))・予定 \(r.planned)件") }
+            }
             Section("予約中（\(pending.count)件）") {
                 if pending.isEmpty { Text("予約中の通知はありません。").foregroundStyle(.secondary) }
                 ForEach(pending.prefix(8), id: \.identifier) { r in
@@ -387,10 +390,12 @@ struct DataSettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var importing = false
     @State private var exporting = false
-    @State private var pending: Data?
-    @State private var confirmImport = false
+    @State private var preview: PreviewBox?
     @State private var confirmWipe = false
     @State private var wipeText = ""
+    @State private var report: IdBox?
+
+    struct PreviewBox: Identifiable { let id = UUID(); let preview: BackupPreview; let fileName: String }
 
     var body: some View {
         List {
@@ -399,10 +404,11 @@ struct DataSettingsView: View {
             } footer: { Text("月の家計レポート（集計と明細）をPDFにして共有します。") }
             Section {
                 Button { importing = true } label: { Label("バックアップを読み込む", systemImage: "square.and.arrow.down") }
+                    .disabled(!model.canSyncLedger)
                 Button { exporting = true } label: { Label("バックアップを書き出す", systemImage: "square.and.arrow.up") }
                 NavigationLink { SnapshotsView() } label: { Label("復元ポイント", systemImage: "clock.arrow.circlepath") }
             } header: { Text("バックアップ") } footer: {
-                Text("Web 版の「その他 › データとバックアップ」で書き出した .json を読み込めます。iOS 版から書き出した .json は、Web 版でそのまま復元できます。読み込む前の状態は復元ポイントに残ります。")
+                Text("Web 版の「その他 › データとバックアップ」で書き出した .json を読み込めます。読み込む前に、件数と変わる内容を確認できます。読み込む前の状態は復元ポイントに残ります。")
             }
             Section("このアプリのデータ") {
                 LabeledContent("口座・カード", value: "\(model.doc.banks.count + model.doc.cards.count + model.doc.debitCards.count)件")
@@ -411,7 +417,10 @@ struct DataSettingsView: View {
                 LabeledContent("支出の記録", value: "\(model.doc.transactions.count)件")
                 LabeledContent("固定支払い・大型支出", value: "\(model.doc.fixedPayments.count + model.doc.largeExpensePlans.count)件")
             }
-            Section { Button("すべてのデータを削除", role: .destructive) { wipeText = ""; confirmWipe = true } }
+            Section {
+                Button { report = IdBox(id: Diagnostics.report(mode: model.ledgerMode, build: appVersion)) } label: { Label("診断レポートを書き出す", systemImage: "stethoscope") }
+            } footer: { Text("保存・同期・通知・ACF計算が成功したかどうかの記録です。金額・お店・件名・銀行名・ログイン情報は含みません。") }
+            Section { Button("すべてのデータを削除", role: .destructive) { wipeText = ""; confirmWipe = true }.disabled(!model.canSyncLedger) }
         }
         .navigationTitle("データとバックアップ")
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
@@ -419,32 +428,78 @@ struct DataSettingsView: View {
             case .success(let url):
                 let ok = url.startAccessingSecurityScopedResource()
                 defer { if ok { url.stopAccessingSecurityScopedResource() } }
-                do { pending = try Data(contentsOf: url); confirmImport = true }
-                catch { model.errorMessage = "ファイルを読めませんでした。（\(error.localizedDescription)）" }
+                do { preview = PreviewBox(preview: try model.previewBackup(try Data(contentsOf: url)), fileName: url.lastPathComponent) }
+                catch { model.errorMessage = (error as? LedgerError)?.errorDescription ?? "ファイルを読めませんでした。（\(error.localizedDescription)）" }
             case .failure(let error): model.errorMessage = error.localizedDescription
             }
         }
         .fileExporter(isPresented: $exporting, document: BackupFile(data: model.exportBackup()), contentType: .json, defaultFilename: "MyMoney-\(model.today).json") { result in
             if case .success = result { model.toast = "バックアップを書き出しました" }
         }
-        .confirmationDialog("今のデータを、このバックアップに置き換えますか？", isPresented: $confirmImport, titleVisibility: .visible) {
-            Button("置き換える", role: .destructive) {
-                guard let data = pending else { return }
-                do { let n = try model.importBackup(data); model.done("読み込みました（勤務先\(n.employers)・給与\(n.salary)・支出\(n.transactions)件）") }
-                catch { model.errorMessage = error.localizedDescription }
-                pending = nil
-            }
-            Button("キャンセル", role: .cancel) { pending = nil }
-        } message: { Text("今のデータは復元ポイントに残るので、あとで戻せます。") }
+        .sheet(item: $preview) { box in NavigationStack { BackupPreviewView(box: box) } }
+        .sheet(item: $report) { r in ShareSheet(items: [r.id]).presentationDetents([.medium, .large]) }
         .alert("すべてのデータを削除", isPresented: $confirmWipe) {
             TextField("「削除」と入力", text: $wipeText)
             Button("削除", role: .destructive) {
                 guard wipeText == "削除" else { model.errorMessage = "「削除」と入力した時だけ削除します。"; return }
-                model.commit("すべてのデータを削除") { $0 = AppModel.firstRunDocument() }
+                guard model.commit("すべてのデータを削除", { $0 = AppModel.firstRunDocument() }) else { return }
                 model.done("初期状態に戻しました（直前の状態は復元ポイントに残っています）")
             }
             Button("キャンセル", role: .cancel) {}
         } message: { Text("確認のため「削除」と入力してください。直前の状態は復元ポイントに残ります。") }
+    }
+    private var appVersion: String {
+        "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"))"
+    }
+}
+
+/// バックアップを読み込む前の確認（監査 B03・DEV05：件数・取引の増減・ファイルの日時・古いファイルの警告）
+struct BackupPreviewView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let box: DataSettingsView.PreviewBox
+    @State private var saving = false
+    var body: some View {
+        let p = box.preview
+        List {
+            Section {
+                LabeledContent("ファイル", value: box.fileName)
+                LabeledContent("書き出した日時", value: p.exportedAt.isEmpty ? "不明" : Format.dateTime(p.exportedAt))
+                if !p.source.isEmpty { LabeledContent("書き出し元", value: p.source) }
+            }
+            if p.looksOlder {
+                Section {
+                    Label("このファイルは、今のデータより古いようです。読み込むと、その後に記録した内容が消えます。", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange).font(.subheadline)
+                }
+            }
+            Section("件数（今 → 読み込み後）") {
+                ForEach(p.counts) { c in
+                    LabeledContent(c.label) {
+                        Text("\(c.current) → \(c.incoming)").monospacedDigit()
+                            .foregroundStyle(c.incoming < c.current ? Color.red : c.incoming > c.current ? Color.green : Color.secondary)
+                    }
+                }
+            }
+            Section("支出の記録の変化") {
+                LabeledContent("増える", value: "\(p.added)件")
+                LabeledContent("なくなる", value: "\(p.removed)件")
+                LabeledContent("内容が変わる", value: "\(p.changed)件")
+            }
+            Section {
+                Button(role: .destructive) {
+                    saving = true
+                    if model.applyBackup(p) {
+                        model.done("読み込みました（勤務先\(model.doc.employers.count)・給与\(model.doc.salaryRecords.count)・支出\(model.doc.transactions.count)件）")
+                        dismiss()
+                    }
+                    saving = false
+                } label: { Text(saving ? "読み込んでいます…" : "今のデータを置き換える").bold().frame(maxWidth: .infinity) }
+                .disabled(saving)
+            } footer: { Text("保存して読み戻し、同じだと確かめてから完了にします。失敗した時は今のデータのままです。今のデータは復元ポイントに残ります。") }
+        }
+        .navigationTitle("読み込みの確認").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } } }
     }
 }
 

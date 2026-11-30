@@ -7,6 +7,8 @@ struct PaymentsScreen: View {
     @Environment(AppModel.self) private var model
     @State private var adding: AddKind?
     @State private var billing: IdBox?
+    /// 支払済みにする前の確認（口座残高への影響を見せる。監査 UI07）
+    @State private var payTarget: CardStatement?
     @State private var editCard: IdBox?
 
     enum AddKind: String, Identifiable { case card, debit, fixed, large; var id: String { rawValue } }
@@ -60,9 +62,9 @@ struct PaymentsScreen: View {
                         NavigationLink { CardDetailView(cardId: n.cardId, paymentMonth: month) } label: {
                             StatementRow(st: n, today: today, showDays: true)
                         }
-                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                            if let c = doc.card(n.cardId), n.status != .paid {
-                                Button { markPaid(c, n) } label: { Label("支払済み", systemImage: "checkmark.circle.fill") }.tint(.green)
+                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                            if n.status != .paid {
+                                Button { payTarget = n } label: { Label("支払済み", systemImage: "checkmark.circle.fill") }.tint(.green)
                             }
                         }
                         .swipeActions(edge: .trailing) {
@@ -86,7 +88,7 @@ struct PaymentsScreen: View {
                             .buttonStyle(PressScale())
                             .contextMenu {
                                 if let st = items.first(where: { $0.status != .paid && $0.amount > 0 }) {
-                                    Button { markPaid(c, st) } label: { Label("支払済みにする", systemImage: "checkmark.circle") }
+                                    Button { payTarget = st } label: { Label("支払済みにする", systemImage: "checkmark.circle") }
                                 }
                                 Button { billing = IdBox(id: "\(c.id)|\(items.first?.billingMonth ?? "")") } label: { Label("請求額を更新", systemImage: "square.and.pencil") }
                                 Button { editCard = IdBox(id: c.id) } label: { Label("カードを編集", systemImage: "slider.horizontal.3") }
@@ -122,12 +124,14 @@ struct PaymentsScreen: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Section("支払い方法・予定を登録") {
                         Button { adding = .card } label: { Label("クレジットカードを追加", systemImage: "creditcard") }
                         Button { adding = .debit } label: { Label("デビットカードを追加", systemImage: "creditcard.and.123") }
                         Button { adding = .fixed } label: { Label("固定支払いを追加", systemImage: "repeat") }
                         Button { adding = .large } label: { Label("大型支出を追加", systemImage: "cart") }
-                    } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("追加")
+                        }
+                    } label: { Label("登録", systemImage: "plus.rectangle.on.rectangle").labelStyle(.titleAndIcon) }
+                    .accessibilityLabel("支払い方法・予定を登録")
                 }
             }
             .sheet(item: $billing) { b in
@@ -135,6 +139,17 @@ struct PaymentsScreen: View {
                 NavigationStack { CardBillingEditor(cardId: p[0], billingMonth: p[1].isEmpty ? nil : p[1], paymentMonth: model.paymentMonth) }
             }
             .sheet(item: $editCard) { b in NavigationStack { CardEditor(cardId: b.id) } }
+            .confirmationDialog(payTarget.map { "\($0.cardName)・\($0.amount.yen)を支払済みにしますか？" } ?? "", isPresented: Binding(get: { payTarget != nil }, set: { if !$0 { payTarget = nil } }), titleVisibility: .visible) {
+                if let st = payTarget, let c = model.doc.card(st.cardId) {
+                    if let b = model.doc.bank(c.bankId) {
+                        Button("\(b.name)の残高から引く（\(b.balance.yen) → \((b.balance - st.amount).yen)）") { markPaid(c, st, mode: "apply") }
+                        Button("残高はそのまま（もう引かれている）") { markPaid(c, st, mode: "reconciled") }
+                    } else {
+                        Button("支払済みにする（引落口座が未設定のため残高は変えない）") { markPaid(c, st, mode: "none") }
+                    }
+                }
+                Button("キャンセル", role: .cancel) { payTarget = nil }
+            } message: { Text("あとから「元に戻す」やカード詳細の「未払いに戻す」で戻せます。") }
             .refreshable { await model.refresh() }
             .sheet(item: $adding) { kind in
                 NavigationStack {
@@ -150,9 +165,10 @@ struct PaymentsScreen: View {
     }
 
     /// 左にスワイプ：この月の請求を支払済みにする（口座残高には反映済み扱い。反映したい時はカード詳細から）
-    private func markPaid(_ c: Card, _ st: CardStatement) {
+    private func markPaid(_ c: Card, _ st: CardStatement, mode: String) {
         let id = c.id, bm = st.billingMonth
-        model.change("カードの支払済み") { d, now, today in d.markCardStatementPaid(id, billingMonth: bm, paid: true, balanceMode: "reconciled", now: now, today: today) }
+        payTarget = nil
+        guard model.change("カードの支払済み", { d, now, today in d.markCardStatementPaid(id, billingMonth: bm, paid: true, balanceMode: mode, now: now, today: today) }) else { return }
         model.done("\(c.name)を支払済みにしました")
     }
 
@@ -376,7 +392,7 @@ struct CardBillingEditor: View {
             doc.setCardStatement(c, billingMonth: b, amount: a, paymentDate: d, status: s, memo: "クイック請求額入力", balanceMode: s == .paid ? mode : "keep", now: now, today: today)
         }
         model.done("カード請求額を保存しました")
-        if let onDone { onDone() } else { dismiss() }
+        if model.saveSucceeded { if let onDone { onDone() } else { dismiss() } }
     }
 }
 

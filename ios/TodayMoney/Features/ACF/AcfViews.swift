@@ -31,6 +31,8 @@ struct AcfLoader<Content: View>: View {
         .task(id: "\(model.revision)|\(model.today)|\(lightweight)|\(settings.map { "\($0.json)" } ?? "")") {
             let doc = model.doc, today = model.today, light = lightweight, s = settings
             let f = await Task.detached(priority: .userInitiated) { doc.acfForecast(today: today, settings: s, lightweight: light) }.value
+            // 計算中にデータが変わって次の計算が始まっていたら、この古い結果は使わない（監査 B10）
+            guard !Task.isCancelled else { return }
             forecast = f
         }
     }

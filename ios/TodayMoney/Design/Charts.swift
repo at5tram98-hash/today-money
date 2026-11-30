@@ -34,6 +34,14 @@ struct ValueLineChart: View {
     }
 
     @State private var scrubDate: Date?
+    @State private var a11yIndex: Int?
+
+    static func summary(_ p: [ValuePoint]) -> String {
+        guard let f = p.first, let l = p.last else { return "推移のグラフ" }
+        let hi = p.max { $0.value < $1.value }!, lo = p.min { $0.value < $1.value }!
+        let d = l.value - f.value
+        return "推移のグラフ。\(Format.dayLabel(f.date))から\(Format.dayLabel(l.date))。\(f.value.yen)から\(l.value.yen)、\(d >= 0 ? "\(d.yen)増えました" : "\((-d).yen)減りました")。最高は\(Format.dayLabel(hi.date))の\(hi.value.yen)、最低は\(Format.dayLabel(lo.date))の\(lo.value.yen)"
+    }
 
     private func date(_ s: String) -> Date { Dates.date(s) }
 
@@ -95,7 +103,17 @@ struct ValueLineChart: View {
             .onChange(of: current) { _, c in selected = c; if c != nil { Feedback.selection() } }
             .frame(height: height)
             .revealFromLeading()
-            .accessibilityLabel("推移のグラフ。\(Format.dayLabel(points.first!.date))の\(points.first!.value.yen)から\(Format.dayLabel(points.last!.date))の\(points.last!.value.yen)")
+            // VoiceOver：期間・最高・最低・増減を読み上げ、上下のスワイプで日ごとの値をたどる（監査 UI12）
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Self.summary(points))
+            .accessibilityValue(a11yIndex.map { i in "\(Format.dayLabel(points[i].date))、\(points[i].value.yen)" } ?? "上下にスワイプすると日ごとの値を読み上げます")
+            .accessibilityAdjustableAction { dir in
+                let n = points.count
+                let step = max(1, n / 20)
+                var i = a11yIndex ?? (dir == .increment ? -step : n)
+                i += dir == .increment ? step : -step
+                a11yIndex = min(n - 1, max(0, i))
+            }
         }
     }
 }
@@ -117,7 +135,8 @@ struct Sparkline: View {
             .chartXAxis(.hidden).chartYAxis(.hidden)
             .chartYScale(domain: lo...(hi == lo ? lo + 1 : hi))
             .revealFromLeading(delay: 0.15)
-            .accessibilityHidden(true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ValueLineChart.summary(points).replacingOccurrences(of: "推移のグラフ。", with: "小さな推移のグラフ。"))
         }
     }
 }

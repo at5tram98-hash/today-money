@@ -1,0 +1,13 @@
+{
+  "name": "mymoney-chatgpt",
+  "main": "index.mjs",
+  "compatibility_date": "2026-11-26",
+  "workers_dev": true,
+  "preview_urls": false,
+  "account_id": "0d4d5987a87111e25f34d17a07db4585",
+  "observability": { "enabled": true, "logs": { "enabled": true }, "traces": { "enabled": true } },
+  "vars": { "ORIGIN": "https://mymoney-chatgpt.at5tram98.workers.dev" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "mymoney-chatgpt", "database_id": "a5ce57ee-342e-408d-819d-53616966437e" }
+  ]
+}

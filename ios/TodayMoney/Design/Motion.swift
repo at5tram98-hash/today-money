@@ -1,11 +1,37 @@
 import SwiftUI
 
+// MARK: - 動きの決まり（監査 UI11：OS の「視差効果を減らす」とアプリの「アニメーション」設定をまとめる）
+
+private struct MotionReducedKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// 動きを減らす（true の時は、移動・拡大・3D回転をやめて短いフェードだけにする）
+    var motionReduced: Bool { get { self[MotionReducedKey.self] } set { self[MotionReducedKey.self] = newValue } }
+}
+
+/// アプリ全体の入口で付ける。動きを減らす時は、すべてのアニメーションを0.12秒のフェードに置き換える
+struct MotionPolicy: ViewModifier {
+    var appMotion: Bool
+    /// OFF（実験的な機能）の時は前のとおり、アプリの設定だけを見る
+    var followOS = true
+    @Environment(\.accessibilityReduceMotion) private var osReduce
+    func body(content: Content) -> some View {
+        let reduced = (followOS && osReduce) || !appMotion
+        content
+            .environment(\.motionReduced, reduced)
+            .transaction { t in
+                guard reduced else { return }
+                if !appMotion { t.disablesAnimations = true; t.animation = nil }
+                else if t.animation != nil { t.animation = .easeInOut(duration: 0.12) }
+            }
+    }
+}
+
 // MARK: - スケルトン（時間のかかる計算の間、形を先に出して画面を揺らさない）
 
 /// 光が左から右へ流れる（読み込み中の印）
 struct Shimmer: ViewModifier {
     @State private var phase: CGFloat = -1
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motionReduced) private var reduceMotion
     func body(content: Content) -> some View {
         content
             .overlay {
@@ -66,6 +92,7 @@ struct PagedCarousel<Item: Identifiable, Content: View>: View {
     var spacing: CGFloat = 12
     @ViewBuilder var content: (Item) -> Content
     @State private var current: Item.ID?
+    @Environment(\.motionReduced) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 10) {
@@ -75,7 +102,8 @@ struct PagedCarousel<Item: Identifiable, Content: View>: View {
                         content(item)
                             .containerRelativeFrame(.horizontal) { w, _ in w * widthRatio }
                             .scrollTransition(.interactive, axis: .horizontal) { c, p in
-                                c.scaleEffect(p.isIdentity ? 1 : 0.93).opacity(p.isIdentity ? 1 : 0.65).rotation3DEffect(.degrees(p.value * -8), axis: (0, 1, 0))
+                                c.scaleEffect(p.isIdentity || reduceMotion ? 1 : 0.93).opacity(p.isIdentity ? 1 : 0.65)
+                                    .rotation3DEffect(.degrees(reduceMotion ? 0 : p.value * -8), axis: (0, 1, 0))
                             }
                             .id(item.id)
                     }
@@ -108,7 +136,7 @@ struct AppearProgress: ViewModifier {
     @Binding var progress: CGFloat
     var delay: Double = 0
     var duration: Double = 0.9
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motionReduced) private var reduceMotion
     func body(content: Content) -> some View {
         content.onAppear {
             guard progress < 1 else { return }
@@ -134,7 +162,7 @@ struct CountingYen: View {
     var value: Double
     var font: Font = .title2.weight(.bold)
     @State private var shown: Double = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motionReduced) private var reduceMotion
     var body: some View {
         CountUpYen(value: shown)
             .font(font)

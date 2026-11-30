@@ -21,6 +21,7 @@ struct EntrySheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State var mode: EntryMode
+    @AppStorage(Beta.entryPicker.rawValue) private var entryBeta = true
     @State private var expr = ""
     @State private var typed = false
     @State private var date = Dates.ymd()
@@ -102,11 +103,43 @@ struct EntrySheet: View {
 
     private var layout: some View {
             VStack(spacing: 12) {
-                Picker("入力の種類", selection: $mode) {
-                    ForEach(EntryMode.allCases) { m in Label(m.label, systemImage: m.symbol).tag(m) }
+                if entryBeta {
+                // 種類：いちばん使う「支出」はワンタップ。ほかの4種類はメニューから（5つを1列に詰めない。監査 UI02）
+                HStack(spacing: 10) {
+                    Button { withAnimation(.snappy) { mode = .expense } } label: {
+                        Label(EntryMode.expense.label, systemImage: EntryMode.expense.symbol)
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .foregroundStyle(mode == .expense ? Color.white : Color.orange)
+                            .background(mode == .expense ? Color.orange : Color.orange.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(mode == .expense ? .isSelected : [])
+                    Menu {
+                        ForEach(EntryMode.allCases.filter { $0 != .expense }) { m in
+                            Button { withAnimation(.snappy) { mode = m } } label: { Label(m.label, systemImage: mode == m ? "checkmark" : m.symbol) }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: mode == .expense ? "ellipsis.circle" : mode.symbol)
+                            Text(mode == .expense ? "ほかの入力" : mode.label).lineLimit(1).minimumScaleFactor(0.8)
+                            Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(mode == .expense ? Color.primary : Color.white)
+                        .background(mode == .expense ? AnyShapeStyle(Color(.tertiarySystemFill)) : AnyShapeStyle(mode.color), in: Capsule())
+                    }
+                    .accessibilityLabel("入力の種類：\(mode.label)。臨時収入・残高・給与・カード請求を選べます")
                 }
-                .pickerStyle(.segmented)
                 .padding(.horizontal)
+                } else {
+                    Picker("入力の種類", selection: $mode) {
+                        ForEach(EntryMode.allCases) { m in Label(m.label, systemImage: m.symbol).tag(m) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+                }
                 display
                 context
                 Spacer(minLength: 0)
@@ -137,7 +170,13 @@ struct EntrySheet: View {
                 Spacer()
                 MoneyText(value: amount, size: 52, weight: .bold)
             }
-            Text(hint).font(.footnote).foregroundStyle(.secondary)
+            if isExpr, let e = Calc.error(expr) {
+                Label(e.message, systemImage: "exclamationmark.triangle.fill").font(.footnote.weight(.semibold)).foregroundStyle(.red)
+            } else if isExpr {
+                Text("\(hint)・\(Calculator.roundingRule)").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                Text(hint).font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, 20)
         .contentShape(Rectangle())
@@ -290,27 +329,28 @@ struct EntrySheet: View {
     }
 
     private func save() {
+        if let e = Calc.error(expr) { alert = "\(e.message)。式を直してください。"; Feedback.play(.error); return }
         let a = amount
         if [.expense, .income, .salary, .card].contains(mode) && a <= 0 { alert = "金額を入力してください"; return }
         switch mode {
         case .expense:
             let m = merchant.trimmingCharacters(in: .whitespaces)
-            model.change("支出の記録") { d, now, today in
+            guard model.change("支出の記録", { d, now, today in
                 d.recordExpense(date: date, amount: a, category: category, merchant: m.isEmpty ? category : m, paymentMethod: payMethod, paymentId: payId, now: now, today: today)
-            }
+            }) else { return }
             model.done("\(category) \(a.yen) を記録しました")
             dismiss()
         case .income:
             if toType == "bank" && model.doc.bank(bankId) == nil { alert = "入金先の口座を選んでください"; return }
             let src = merchant.trimmingCharacters(in: .whitespaces)
-            model.change("臨時収入の記録") { d, now, today in
+            guard model.change("臨時収入の記録", { d, now, today in
                 d.recordTempIncome(date: date, amount: a, sourceName: src.isEmpty ? "臨時収入" : src, toType: toType, bankId: bankId, now: now, today: today)
-            }
+            }) else { return }
             model.done("臨時収入 \(a.yen) を記録しました")
             dismiss()
         case .bank:
             guard let b = model.doc.bank(bankId) else { alert = "「その他」→「口座とカード」で口座を追加してください。"; return }
-            model.change("残高の更新") { d, now, today in d.reconcileBankBalance(b.id, balance: a, memo: "残高の更新", now: now, today: today) }
+            guard model.change("残高の更新", { d, now, today in d.reconcileBankBalance(b.id, balance: a, memo: "残高の更新", now: now, today: today) }) else { return }
             model.done("\(b.name)の残高を \(a.yen) にしました")
             dismiss()
         case .salary:
@@ -396,7 +436,9 @@ struct Keypad: View {
         switch k {
         case "C": expr = ""
         case "⌫": if !expr.isEmpty { expr.removeLast() }
-        case "=": expr = String(Int(Calc.eval(expr)))
+        case "=":
+            // 計算できない式は確定しない（理由は金額の下に出る）
+            if Calc.error(expr) != nil { Feedback.play(.error) } else { expr = String(Int(Calc.eval(expr))) }
         case "+", "−", "×", "÷":
             let op = k == "−" ? "-" : k
             guard !expr.isEmpty else { return }
@@ -416,26 +458,7 @@ struct Keypad: View {
 
 /// 電卓の式を計算する（Web 版 entryEval：× ÷ を先に、結果は 0 以上の整数）
 enum Calc {
-    static func eval(_ s: String) -> Double {
-        var e = s
-        while let l = e.last, "+-×÷".contains(l) { e.removeLast() }
-        guard !e.isEmpty else { return 0 }
-        var nums: [Double] = [], ops: [Character] = [], cur = ""
-        for ch in e {
-            if "+-×÷".contains(ch) { nums.append(Double(cur) ?? 0); ops.append(ch); cur = "" } else { cur.append(ch) }
-        }
-        nums.append(Double(cur) ?? 0)
-        var terms: [Double] = [nums[0]], addOps: [Character] = []
-        for (i, op) in ops.enumerated() {
-            let n = nums[i + 1]
-            switch op {
-            case "×": terms[terms.count - 1] *= n
-            case "÷": if n != 0 { terms[terms.count - 1] /= n }
-            default: terms.append(n); addOps.append(op)
-            }
-        }
-        var total = terms[0]
-        for (i, op) in addOps.enumerated() { total = op == "+" ? total + terms[i + 1] : total - terms[i + 1] }
-        return max(0, total.rounded())
-    }
+    /// 計算できない式は 0（保存はさせない。calcError で理由を出す）
+    static func eval(_ s: String) -> Double { (try? Calculator.evaluate(s).get()) ?? 0 }
+    static func error(_ s: String) -> CalcError? { if case .failure(let e) = Calculator.evaluate(s) { return e }; return nil }
 }

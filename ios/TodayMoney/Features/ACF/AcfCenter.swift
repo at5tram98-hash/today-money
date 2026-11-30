@@ -34,7 +34,11 @@ enum AcfCenterDest: Hashable {
 @Observable final class AcfCenterData {
     var forecast: AcfForecast?
     var key = ""
-    /// 計算し直している間（前の結果は出したまま、上に印を出す）
+    /// いちばん新しく頼んだ計算（これと違う結果は捨てる。監査 B10）
+    var requested = ""
+    /// 今出している結果を計算した時刻
+    var computedAt: Date?
+    /// 計算し直している間（前の結果は薄く出し、「前回の見込み」と書く。監査 UI10）
     var computing = false
 }
 
@@ -52,6 +56,9 @@ struct AcfCenterView: View {
         ZStack(alignment: .bottom) {
             NavigationStack(path: $path) {
                 content(tab)
+                    // 計算し直している間は、前回の見込みを薄くして触れないようにする（新しい結果と取り違えない）
+                    .opacity(data.computing && data.forecast != nil ? 0.45 : 1)
+                    .allowsHitTesting(!(data.computing && data.forecast != nil))
                     .refreshable { await model.refresh(); data.key = ""; await load(force: true) }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(.systemGroupedBackground).ignoresSafeArea())
@@ -65,7 +72,7 @@ struct AcfCenterView: View {
             }
             .environment(data)
             .overlay(alignment: .top) {
-                if data.computing && data.forecast != nil { AcfRecalcPill().padding(.top, 54) }
+                if data.computing && data.forecast != nil { AcfRecalcPill(at: data.computedAt).padding(.top, 54) }
             }
             if orbOpen {
                 Rectangle().fill(.black.opacity(0.45)).ignoresSafeArea()
@@ -91,6 +98,16 @@ struct AcfCenterView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        // いつも見える「戻る」（長押しの丸ボタンを知らなくても1回で戻れる。監査 UI06）
+        ToolbarItem(placement: .topBarLeading) {
+            if path.isEmpty && Beta.acfBack.isOn {
+                Button { leave(origin) } label: {
+                    Label(origin == .payments ? "支払い" : origin == .more ? "その他" : "ホーム", systemImage: "chevron.left")
+                        .labelStyle(.titleAndIcon).frame(minHeight: 44)
+                }
+                .accessibilityLabel("ACFセンターを閉じて\(origin == .payments ? "支払い" : origin == .more ? "その他" : "ホーム")に戻る")
+            }
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Button { path.append(AcfCenterDest.settings) } label: { Label("ACF設定", systemImage: "gearshape") }
@@ -134,13 +151,20 @@ struct AcfCenterView: View {
         let doc = model.doc, today = model.today
         guard doc.acfStoredSettings.initialized else { return }
         let first = data.forecast == nil, started = Date()
+        data.requested = key
         withAnimation(.snappy) { data.computing = true }
         let f = await Task.detached(priority: .userInitiated) { doc.acfForecast(today: today) }.value
         // 初めて開く時は、計算の流れが目で追えるよう少しだけ見せる
         if first { let wait = 1.2 - Date().timeIntervalSince(started); if wait > 0 { try? await Task.sleep(for: .seconds(wait)) } }
-        withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { data.forecast = f; data.computing = false }
+        // 計算している間にデータが変わった：この結果は古いので捨てる（新しい計算の結果を待つ）
+        guard data.requested == key, key == "\(model.revision)|\(model.today)" else {
+            Diagnostics.record(.acf, ok: true, "古い計算結果を破棄")
+            return
+        }
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { data.forecast = f; data.computing = false; data.computedAt = Date() }
         if first { Feedback.play(.success) }
         data.key = key
+        Diagnostics.record(.acf, ok: true, "計算 \(Int(Date().timeIntervalSince(started) * 1000))ms")
     }
 
     private func leave(_ tab: AppModel.Tab) {

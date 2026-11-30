@@ -330,7 +330,7 @@ struct EventGoalDetailView: View {
                 Button("登録") { if let i = payItem { model.change("目標の費目を支出に") { d, now, today in d.completeGoalItem(g.id, itemId: i.id, now: now, today: today) }; model.done("実際の支出として記録しました") } }
             } message: { Text(payItem.map { "\($0.name) \($0.budget.yen) を実績にします。カードの場合は将来の請求へ反映されます。" } ?? "") }
             .confirmationDialog("目標を削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("削除", role: .destructive) { model.commit("目標の削除") { $0.deleteEventGoal(g.id) }; model.done("目標を削除しました"); dismiss() }
+                Button("削除", role: .destructive) { model.commit("目標の削除") { $0.deleteEventGoal(g.id) }; model.done("目標を削除しました"); if model.saveSucceeded { dismiss() } }
             } message: { Text("この目標から作った未完了の大型支出計画も削除します。実績の取引は削除しません。") }
         } else { ContentUnavailableView("目標が見つかりません", systemImage: "gift") }
     }
@@ -389,7 +389,7 @@ struct EventGoalEditor: View {
         if g.splitMode == "amount" && g.ownShareAmount > total { alert = "自分の負担額を総費用以下にしてください。"; return }
         let x = g
         model.change("旅行・プレゼント目標") { d, now, _ in d.saveEventGoal(x, now: now) }
-        model.done("目標を保存しました"); dismiss()
+        model.done("目標を保存しました"); if model.saveSucceeded { dismiss() }
     }
 }
 
@@ -413,7 +413,7 @@ struct GoalItemEditor: View {
                 Button("保存") {
                     var x = item; x.name = x.name.trimmingCharacters(in: .whitespaces)
                     x.linkedBankId = x.paymentMethod == "bank" ? x.paymentId : x.paymentMethod == "debit" ? model.doc.paymentBankId(method: "debit", id: x.paymentId) : ""
-                    onSave(x); dismiss()
+                    onSave(x); if model.saveSucceeded { dismiss() }
                 }.bold().disabled(item.name.trimmingCharacters(in: .whitespaces).isEmpty || item.budget <= 0)
             }
         }
@@ -442,7 +442,7 @@ struct ReimbursementView: View {
                 Button("保存") {
                     let (a, b) = (amount, bankId)
                     model.change("割り勘の受取") { d, now, today in try d.recordReimbursement(goalId, amount: a, toType: b.isEmpty ? "cash" : "bank", bankId: b, now: now, today: today) }
-                    model.done("受取を記録しました"); dismiss()
+                    model.done("受取を記録しました"); if model.saveSucceeded { dismiss() }
                 }.bold().disabled(amount <= 0 || amount > max)
             }
         }
@@ -538,7 +538,7 @@ struct TransferPlanEditor: View {
                 Button("保存") {
                     let (f, t, a, d) = (from, to, amount, day)
                     model.change("振替計画") { doc, now, _ in try doc.addTransferPlan(from: f, to: t, amount: a, date: d, now: now) }
-                    model.done("振替計画を保存しました"); dismiss()
+                    model.done("振替計画を保存しました"); if model.saveSucceeded { dismiss() }
                 }.bold().disabled(from == to || amount <= 0)
             }
         }
@@ -604,14 +604,14 @@ struct SalaryAllocationView: View {
                     Button("残りを生活費へ入れる") { b.living = max(0, amount - b.payments - b.goals - b.reserve) }
                 } footer: { Text("この振り分けは残高を動かしません。同じ給与を「何に使うか」で分ける計画です。残しておく額は、ACFの最低残したい金額に加わります。") }
                 if doc.salaryAllocation(for: recordId) != nil {
-                    Section { Button("この振り分けを解除", role: .destructive) { model.commit("振り分けの解除") { $0.releaseSalaryAllocation(recordId) }; model.done("振り分けを解除しました"); dismiss() } }
+                    Section { Button("この振り分けを解除", role: .destructive) { model.commit("振り分けの解除") { $0.releaseSalaryAllocation(recordId) }; model.done("振り分けを解除しました"); if model.saveSucceeded { dismiss() } } }
                 }
             }
             .navigationTitle("給料日の振り分け").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("保存") {
                 let (x, e) = (b, end)
                 model.change("給与の振り分け") { d, now, _ in d.saveSalaryAllocation(recordId, buckets: x, validUntil: e, now: now) }
-                model.done("給与の振り分けを保存しました"); dismiss()
+                model.done("給与の振り分けを保存しました"); if model.saveSucceeded { dismiss() }
             }.bold().disabled(abs(left) > 0.5) } }
             .onAppear {
                 guard !loaded else { return }; loaded = true

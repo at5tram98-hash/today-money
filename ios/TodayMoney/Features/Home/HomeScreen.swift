@@ -10,6 +10,10 @@ struct HomeScreen: View {
     @State private var goalTarget: GoalTarget?
     enum GoalTarget: String, Identifiable { case day, month; var id: String { rawValue } }
     @State private var searching = false
+    /// たたんだ見出し（給与・記録・ハイライト）。端末ごとに覚える
+    @AppStorage("homeCollapsed") private var collapsedRaw = ""
+    @AppStorage(Beta.homeOrder.rawValue) private var homeBeta = true
+    private var collapsed: Set<String> { Set(collapsedRaw.split(separator: ",").map(String.init)) }
     /// ナビゲーションバーのメニューから開く画面
     @State private var tool: HomeTool?
     /// 画面の行き先（リンクで開いた時に、いったん最初の画面に戻してから開く）
@@ -20,6 +24,20 @@ struct HomeScreen: View {
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 14) {
+                    if homeBeta {
+                    // 上から「今日の支出 → 次の支払い → 残高と資金の見込み」。給与・記録・分析はたためる（監査 UI04）
+                    spendCard(doc, today: today)
+                    HomeSectionTitle(title: "これからの支払い")
+                    paymentsCard(doc, today: today)
+                    if DayClosing.inRange(date, today: today) { dayCloseCard(doc, today: today) }
+                    HomeSectionTitle(title: "残高と資金の見込み")
+                    assetsCard(doc)
+                    acfCard(doc)
+                    CollapsibleTitle(title: "給与", key: "salary")
+                    if !collapsed.contains("salary") { salaryCard(doc, today: today, month: month).transition(.opacity) }
+                    CollapsibleTitle(title: "記録", key: "records")
+                    if !collapsed.contains("records") { recentCard(doc, today: today).transition(.opacity) }
+                    } else {
                     spendCard(doc, today: today)
                     HomeSectionTitle(title: "お金の状態")
                     assetsCard(doc)
@@ -30,6 +48,7 @@ struct HomeScreen: View {
                     if DayClosing.inRange(date, today: today) { dayCloseCard(doc, today: today) }
                     HomeSectionTitle(title: "記録")
                     recentCard(doc, today: today)
+                    }
                     // 今月の比較・大型支出・旅行の目標は横にめくるカードにまとめる（縦に長くしない）
                     PagedCarousel(items: HomeMini.allCases, widthRatio: 0.62) { m in
                         switch m {
@@ -39,8 +58,13 @@ struct HomeScreen: View {
                         }
                     }
                     .padding(.horizontal, -16)
-                    HomeSectionTitle(title: "ハイライト")
-                    highlights(doc, month: month)
+                    if homeBeta {
+                        CollapsibleTitle(title: "ハイライト", key: "highlights")
+                        if !collapsed.contains("highlights") { highlights(doc, month: month) }
+                    } else {
+                        HomeSectionTitle(title: "ハイライト")
+                        highlights(doc, month: month)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 110)
@@ -71,6 +95,29 @@ struct HomeScreen: View {
             .onChange(of: model.searchRequested) { _, v in if v { model.searchRequested = false; path = NavigationPath(); searching = true } }
             .onChange(of: model.route) { _, r in if r != nil && !path.isEmpty { let keep = r; path = NavigationPath(); model.route = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { model.route = keep } } }
         }
+    }
+
+    /// たためる見出し
+    private func CollapsibleTitle(title: String, key: String) -> some View {
+        let isCollapsed = collapsed.contains(key)
+        return Button {
+            var c = collapsed
+            if isCollapsed { c.remove(key) } else { c.insert(key) }
+            withAnimation(.snappy) { collapsedRaw = c.sorted().joined(separator: ",") }
+            Feedback.selection()
+        } label: {
+            HStack {
+                Text(title).font(.title3.bold()).foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.down").font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isCollapsed ? -90 : 0))
+            }
+            .padding(.top, 10).padding(.horizontal, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title)、\(isCollapsed ? "たたんでいます" : "開いています")")
+        .accessibilityHint(isCollapsed ? "開く" : "たたむ")
     }
 
     // MARK: ナビゲーションバー（左：記録・整理・分析のメニュー、右：目標・ACFセンター・検索）
@@ -150,7 +197,8 @@ struct HomeScreen: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         let when = isToday ? (date == today ? "今日" : Format.dayLabel(date)) : Format.monthLabel(m)
-                        Text(goal > 0 && spent <= goal ? "\(when)あと使える額" : "\(when)の支出")
+                        // 目標の残り（ACF の資金の見込みとは別。監査 UI01）
+                        Text(goal > 0 && spent <= goal ? "\(when)の目標残額" : "\(when)の支出")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.spending)
                         Spacer()
                         Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).foregroundStyle(.tertiary)
@@ -159,7 +207,7 @@ struct HomeScreen: View {
                         CountUpYen(value: spent > goal ? spent : goal - spent).moneyFont(40, weight: .bold)
                             .animation(.easeOut(duration: 0.7), value: spent)
                             .foregroundStyle(spent > goal ? .red : .primary).contentTransition(.numericText())
-                        Text(spent > goal ? "目標を \((spent - goal).yen) 超えています（使った額 \(spent.yen)）" : "目標 \(goal.yen)・使った額 \(spent.yen)")
+                        Text(spent > goal ? "目標 \(goal.yen)／支出 \(spent.yen)・\((spent - goal).yen) 超えています" : "目標 \(goal.yen)／支出 \(spent.yen)")
                             .font(.footnote).foregroundStyle(spent > goal ? .red : .secondary)
                         GrowBar(fraction: min(1, spent / max(goal, 1)), tint: spent > goal ? .red : Theme.spending, height: 6, delay: 0.2)
                     } else {
@@ -190,7 +238,7 @@ struct HomeScreen: View {
                 Spacer()
                 if banks.count > 1 {
                     Chart(banks) { b in SectorMark(angle: .value("残高", b.balance), innerRadius: .ratio(0.62), angularInset: 1.5).foregroundStyle(by: .value("口座", b.name)) }
-                        .chartLegend(.hidden).frame(width: 56, height: 56).accessibilityHidden(true)
+                        .chartLegend(.hidden).frame(width: 56, height: 56).accessibilityLabel("口座の割合。" + banks.map { "\($0.name) \($0.balance.yen)" }.joined(separator: "、"))
                 }
             }
         }
@@ -222,6 +270,8 @@ struct HomeScreen: View {
                 AcfLoader(lightweight: true) { f in
                     let x = model.doc.acfIndex(f, today: model.today)
                     VStack(alignment: .leading, spacing: 10) {
+                        Text("資金上の見込み・\(Format.shortDay(x.start))〜\(Format.shortDay(x.end))（口座と予定の支払いから計算）")
+                            .font(.caption).foregroundStyle(.secondary)
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text(x.text).moneyFont(34, weight: .bold).foregroundStyle(x.color).monospacedDigit()
                             Text(x.label).font(.subheadline.weight(.semibold)).foregroundStyle(x.color)
@@ -301,6 +351,10 @@ struct HomeScreen: View {
         let cats = doc.categories.map { c in (c, txs.filter { $0.category == c.name }.reduce(0) { $0 + $1.amount }) }.filter { $0.1 > 0 }
         VStack(alignment: .leading, spacing: 12) {
             CardHeader(title: "最近の動き", systemImage: "clock.arrow.circlepath", tint: .blue, showsChevron: false)
+            // 選んだ期間の内訳と、いちばん新しい取引は別の時間の話なので、見出しを分ける（監査 UI05）
+            Text(isToday ? "\(date == today ? "今日" : Format.dayLabel(date))の内訳" : "\(Format.monthLabel(String(date.prefix(7))))の内訳")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            if cats.isEmpty { Text("この期間の支出はありません").font(.footnote).foregroundStyle(.secondary) }
             if !cats.isEmpty {
                 Chart(cats, id: \.0.id) { c, v in BarMark(x: .value("額", v)).foregroundStyle(Color(hex: c.color)) }
                     .chartXAxis(.hidden).frame(height: 12).clipShape(Capsule()).accessibilityHidden(true)
@@ -310,6 +364,8 @@ struct HomeScreen: View {
                     }
                 }
             }
+            Divider()
+            Text("最新の取引（すべての期間）").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             if recent.isEmpty { Text("まだ記録がありません").font(.footnote).foregroundStyle(.secondary) }
             VStack(spacing: 0) {
                 ForEach(Array(recent.enumerated()), id: \.offset) { i, t in

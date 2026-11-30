@@ -38,7 +38,7 @@ struct QuickLineView: View {
                     Button("確認した \(drafts.count) 件を保存") {
                         let ds = drafts
                         model.change("一行入力") { m, now, today in m.saveQuickDrafts(ds, now: now, today: today) }
-                        model.done("\(ds.count)件・\(ds.reduce(0) { $0 + $1.amount }.yen)を保存しました"); dismiss()
+                        model.done("\(ds.count)件・\(ds.reduce(0) { $0 + $1.amount }.yen)を保存しました"); if model.saveSucceeded { dismiss() }
                     }.bold().disabled(!drafts.allSatisfy(\.valid))
                 } footer: { if !drafts.allSatisfy(\.valid) { Text("金額、支払い方法、重複候補を確認してください。") } }
             }
@@ -106,8 +106,8 @@ struct CorrectionView: View {
             } footer: { Text("立替や返金などで、記録の合計と実際に使った額が違う時に直します。取引の記録は変えません。") }
             Section {
                 AmountField(title: "実質使った金額", value: $value)
-                Button("この金額にする") { let v = value; model.commit("実質金額の修正") { d in var m = d[field]?.objectValue ?? [:]; m[key] = .number(v); d[field] = .object(m) }; dismiss() }.bold()
-                if corrected { Button("自動集計に戻す", role: .destructive) { model.commit("実質金額を戻す") { d in var m = d[field]?.objectValue ?? [:]; m.removeValue(forKey: key); d[field] = .object(m) }; dismiss() } }
+                Button("この金額にする") { let v = value; model.commit("実質金額の修正") { d in var m = d[field]?.objectValue ?? [:]; m[key] = .number(v); d[field] = .object(m) }; if model.saveSucceeded { dismiss() } }.bold()
+                if corrected { Button("自動集計に戻す", role: .destructive) { model.commit("実質金額を戻す") { d in var m = d[field]?.objectValue ?? [:]; m.removeValue(forKey: key); d[field] = .object(m) }; if model.saveSucceeded { dismiss() } } }
             }
         }
         .navigationTitle(isDay ? "実質使った金額" : "\(Format.monthLabel(key))の実質支出").navigationBarTitleDisplayMode(.inline)
@@ -359,12 +359,12 @@ struct TagEditor: View {
                 Button("保存") {
                     var t = tag; t.name = t.name.trimmingCharacters(in: .whitespaces)
                     model.change("タグ") { d, now, _ in var l = d.tags; if let i = l.firstIndex(where: { $0.id == t.id && !t.id.isEmpty }) { l[i] = t } else { t.id = MoneyDocument.uid("tag", now: now); l.append(t) }; d.tags = l }
-                    model.done("タグを保存しました"); dismiss()
+                    model.done("タグを保存しました"); if model.saveSucceeded { dismiss() }
                 }.bold().disabled(tag.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .confirmationDialog("タグを削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("削除", role: .destructive) { let id = tag.id; model.commit("タグの削除") { $0.deleteTag(id) }; dismiss() }
+            Button("削除", role: .destructive) { let id = tag.id; model.commit("タグの削除") { $0.deleteTag(id) }; if model.saveSucceeded { dismiss() } }
         } message: { Text("タグだけを削除し、元のカードや銀行などは削除しません。") }
     }
 }

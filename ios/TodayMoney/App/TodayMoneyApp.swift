@@ -25,7 +25,7 @@ extension AppModel {
         let inMemory = ProcessInfo.processInfo.arguments.contains("-inMemory")
         do { return try MoneySchema.container(inMemory: inMemory) }
         catch {
-            containerFailure = "保存先を開けなかったため、一時的なメモリ上で起動しました。この状態の変更は保存されません。（\(error.localizedDescription)）"
+            containerFailure = "保存先を開けませんでした。（\(error.localizedDescription)）"
             return try! MoneySchema.container(inMemory: true)
         }
     }()
@@ -33,8 +33,12 @@ extension AppModel {
 
     /// アプリ全体で1つのデータ（画面と Siri・ショートカットが同じものを使う）
     static let shared: AppModel = {
-        let model = AppModel.live(container: container)
-        if let f = containerFailure { model.errorMessage = f }
+        var unavailable = containerFailure
+        #if DEBUG
+        // 試験用：起動引数 -simulateUnreadable で「保存先を読めない」状態を作る（監査 T01・B02）
+        if ProcessInfo.processInfo.arguments.contains("-simulateUnreadable") { unavailable = "試験用に保存先を読めない状態にしています（-simulateUnreadable）" }
+        #endif
+        let model = AppModel.live(container: container, unavailable: unavailable)
         NotificationRouter.shared.model = model
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared
         return model

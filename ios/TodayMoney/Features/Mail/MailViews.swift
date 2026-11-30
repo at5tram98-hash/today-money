@@ -17,8 +17,17 @@ struct MailCenterView: View {
         List {
             Section {
                 LabeledContent("状態") {
-                    Text(connected ? (str(s["emailAddress"]).isEmpty ? "Gmail 接続中" : "\(str(s["emailAddress"])) 接続中") : clientId.isEmpty ? "初期設定が必要" : "未接続")
-                        .foregroundStyle(connected ? .green : .secondary)
+                    let state = GmailService.shared.connectionState(model.doc)
+                    Text(state.label).foregroundStyle(state.isConnected ? .green : .secondary)
+                    if case .error(let m) = state { Text(m).font(.caption).foregroundStyle(.orange) }
+                    if let r = s["lastSyncReport"], !r.isNull {
+                        Text("前回：\(Int(num(r["listed"])))件を検索・\(Int(num(r["checked"])))件を読み取り\(num(r["failed"]) > 0 ? "・読めなかった\(Int(num(r["failed"])))件" : "")")
+                            .font(.caption).foregroundStyle(.secondary)
+                        if r["truncated"]?.boolValue == true {
+                            Button { Task { await sync(continueRemaining: true) } } label: { Label("まだ取得していないメールがあります。続きを取得", systemImage: "arrow.down.circle") }
+                                .font(.caption.weight(.semibold))
+                        }
+                    }
                 }
                 LabeledContent("最後の同期", value: str(s["lastSyncAt"]).isEmpty ? "未同期" : Format.dateTime(str(s["lastSyncAt"])))
                 if !str(s["lastError"]).isEmpty { Text(str(s["lastError"])).font(.footnote).foregroundStyle(.orange) }
@@ -91,12 +100,13 @@ struct MailCenterView: View {
         } catch { model.errorMessage = "Gmail接続に失敗しました。\((error as? LocalizedError)?.errorDescription ?? "")" }
     }
 
-    private func sync() async {
+    private func sync(continueRemaining: Bool = false) async {
         busy = "メールを確認しています…"
         defer { busy = nil }
         do {
-            let ids = try await GmailService.shared.sync(model: model) { p in busy = p }
-            model.toast = ids.isEmpty ? "新しい支払いメールはありませんでした" : "\(ids.count)件を確認してください"
+            let r = try await GmailService.shared.sync(model: model, continueRemaining: continueRemaining) { p in busy = p }
+            // 一部しか取れていない時は「完了」と言い切らない（監査 B09）
+            model.toast = r.truncated || r.failed > 0 ? r.summary : r.review == 0 ? "新しい支払いメールはありませんでした（\(r.listed)件を検索）" : "\(r.review)件を確認してください（\(r.summary)）"
         } catch {
             model.errorMessage = "Gmail同期に失敗しました。\((error as? LocalizedError)?.errorDescription ?? "")\n記録済みの取引はそのままです。"
             connected = GmailService.shared.tokenValid || GmailService.shared.hasRefreshToken
@@ -362,6 +372,6 @@ struct GmailSettingsView: View {
             }
             // 対象を変えたら、手で決めていないメールは次の同期で読み直す（Web 版と同じ）
             if changedSources { d.resetMailParserVersions() }
-        }) { model.done("保存しました"); dismiss() }
+        }) { model.done("保存しました"); if model.saveSucceeded { dismiss() } }
     }
 }

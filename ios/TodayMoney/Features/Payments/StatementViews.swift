@@ -340,7 +340,7 @@ struct StatementRowEditor: View {
         if model.change("明細の編集", { d, _, _ in
             try d.saveStatementRow(importId, rowId: rowId, merchant: merchant, date: ds, category: category, amount: amount, direction: direction,
                                    installmentText: installment, memo: memo, linkedTransactionId: linked)
-        }) { dismiss() }
+        }) { if model.saveSucceeded { dismiss() } }
     }
 }
 
