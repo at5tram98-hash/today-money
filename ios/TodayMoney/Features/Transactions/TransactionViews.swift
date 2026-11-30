@@ -127,7 +127,8 @@ struct TransactionEditor: View {
         }
         finish()
     }
-    private func finish() { if let onDone { onDone() } else { dismiss() } }
+    /// 保存に失敗した時は閉じない（入力が残る。監査 B04）
+    private func finish() { guard model.saveSucceeded else { return }; if let onDone { onDone() } else { dismiss() } }
 }
 
 /// 臨時収入の詳細入力・編集（Web 版 openTempIncome）
@@ -212,5 +213,6 @@ struct TempIncomeEditor: View {
         }
         finish()
     }
-    private func finish() { if let onDone { onDone() } else { dismiss() } }
+    /// 保存に失敗した時は閉じない（入力が残る。監査 B04）
+    private func finish() { guard model.saveSucceeded else { return }; if let onDone { onDone() } else { dismiss() } }
 }

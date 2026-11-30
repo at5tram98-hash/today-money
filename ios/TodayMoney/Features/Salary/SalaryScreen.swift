@@ -416,7 +416,7 @@ struct SalaryRecordEditor: View {
             .confirmationDialog("この給与の記録を削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("削除", role: .destructive) {
                     model.commit("給与の削除") { $0.salaryRecords = $0.salaryRecords.filter { $0.id != r.id } }
-                    model.done("給与を削除しました"); dismiss()
+                    model.done("給与を削除しました"); if model.saveSucceeded { dismiss() }
                 }
             } message: { Text("削除する前の状態は復元ポイントに残ります。") }
             .navigationTitle("給与を編集")
@@ -486,7 +486,7 @@ struct SalaryRecordEditor: View {
             doc.salaryRecords = doc.salaryRecords + [r]
         }
         model.done("給与を追加しました")
-        if let onDone { onDone() } else { dismiss() }
+        if model.saveSucceeded { if let onDone { onDone() } else { dismiss() } }
     }
 
     private func load(_ r: SalaryRecord) {
@@ -521,7 +521,7 @@ struct SalaryRecordEditor: View {
             doc.salaryRecords = list
         }
         model.toast = paid ? "入金を確認して給与を更新しました" : "給与を更新しました"
-        if let onDone { onDone() } else { dismiss() }
+        if model.saveSucceeded { if let onDone { onDone() } else { dismiss() } }
     }
 }
 

@@ -87,20 +87,27 @@ struct AmountInput: View {
     @Binding var value: Double
     var font: Font = .body
     var allowNegative = false
+    /// 打ち始めてから全部消した（未入力）かどうかを知らせる（監査 B05）
+    var onEmptyChange: ((Bool) -> Void)? = nil
     @State private var text = ""
     @State private var editing = false
+    /// この入力で1文字でも打ったか（押しただけで離れたら、元の金額のまま）
+    @State private var typed = false
+    @State private var empty = false
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField(Self.grouped(value), text: $text)
+        TextField(empty ? "未入力" : Self.grouped(value), text: $text)
             .keyboardType(allowNegative ? .numbersAndPunctuation : .numberPad)
             .font(font)
             .monospacedDigit()
             .focused($focused)
+            .foregroundStyle(empty ? Color.red : Color.primary)
             .onAppear { if !focused { text = value == 0 ? "" : Self.grouped(value) } }
             .onChange(of: focused) { _, f in
                 editing = f
-                text = f ? "" : (value == 0 ? "" : Self.grouped(value))
+                if f { typed = false; text = "" }
+                else { text = empty ? "" : (value == 0 ? "" : Self.grouped(value)) }
             }
             .onChange(of: text) { _, t in
                 guard editing else { return }
@@ -109,10 +116,20 @@ struct AmountInput: View {
                 let neg = allowNegative && (t.hasPrefix("-") || t.hasPrefix("−"))
                 let shown = (neg ? "-" : "") + digits
                 if shown != t { text = shown; return }
-                if let n = Double(digits) { value = neg ? -n : n }
+                if !t.isEmpty { typed = true }
+                if let n = Double(digits) {
+                    value = neg ? -n : n
+                    setEmpty(false)
+                } else if typed {
+                    // 打った数字を全部消した：前の金額を残さない（0 にして「未入力」と出す）
+                    value = 0
+                    setEmpty(true)
+                }
             }
-            .onChange(of: value) { _, v in if !focused { text = v == 0 ? "" : Self.grouped(v) } }
+            .onChange(of: value) { _, v in if !focused { text = v == 0 ? "" : Self.grouped(v); if v != 0 { setEmpty(false) } } }
+            .accessibilityValue(empty ? "未入力" : value.yen)
     }
+    private func setEmpty(_ e: Bool) { if e != empty { empty = e; onEmptyChange?(e) } }
     static func grouped(_ v: Double) -> String { v.formatted(.number.grouping(.automatic).precision(.fractionLength(0))) }
 }
 

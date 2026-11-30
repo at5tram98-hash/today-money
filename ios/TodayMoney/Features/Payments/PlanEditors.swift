@@ -146,7 +146,7 @@ struct FixedPaymentEditor: View {
         .confirmationDialog("この固定支払いを削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("削除", role: .destructive) {
                 model.commit("固定支払いの削除") { $0.fixedPayments = $0.fixedPayments.filter { $0.id != fixedId } }
-                model.done("固定支払いを削除しました"); dismiss()
+                model.done("固定支払いを削除しました"); if model.saveSucceeded { dismiss() }
             }
         } message: { Text("記録済みの支出は残ります。") }
         .onAppear {
@@ -316,13 +316,13 @@ struct LargeExpenseEditor: View {
                 save(close: false)
                 let id = p.id
                 model.change("大型支出の完了") { doc, now, today in doc.completeLargeExpense(id, now: now, today: today) }
-                model.done("支出として登録しました"); dismiss()
+                model.done("支出として登録しました"); if model.saveSucceeded { dismiss() }
             }
         } message: { Text("\(Format.dayLabel(p.date))の支出として、支払い方法ごとに記録します。") }
         .confirmationDialog("この計画を削除しますか？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("削除", role: .destructive) {
                 model.commit("大型支出の削除") { $0.largeExpensePlans = $0.largeExpensePlans.filter { $0.id != planId } }
-                model.done("計画を削除しました"); dismiss()
+                model.done("計画を削除しました"); if model.saveSucceeded { dismiss() }
             }
         }
         .onAppear {
@@ -349,7 +349,7 @@ struct LargeExpenseEditor: View {
             doc.largeExpensePlans = list
         }
         p = x
-        if close { model.done("大型支出を保存しました"); dismiss() }
+        if close { model.done("大型支出を保存しました"); if model.saveSucceeded { dismiss() } }
     }
 }
 

@@ -13,6 +13,9 @@ struct RootView: View {
     @State private var launched = false
     @AppStorage("relock") private var relock = Relock.immediate.rawValue
     @State private var locked = false
+    @AppStorage(Beta.bottomToast.rawValue) private var bottomToast = true
+    @AppStorage(Beta.motionPolicy.rawValue) private var motionBeta = true
+    @State private var lockProblem: String?
     @State private var backgroundAt: Date?
 
     var body: some View {
@@ -32,31 +35,40 @@ struct RootView: View {
             }
         }
         .animation(.spring(response: 0.48, dampingFraction: 0.88), value: model.acfCenter == nil)
-        .sheet(item: $model.entryMode) { mode in EntrySheet(mode: mode).presentationDetents([.large]) }
-        .alert("お知らせ", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.errorMessage ?? "")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !model.ledgerMode.isWritable { LedgerProblemBanner() }
         }
-        .overlay(alignment: .top) {
+        .sheet(item: $model.entryMode) { mode in EntrySheet(mode: mode).presentationDetents([.large]) }
+        // エラーは別の窓に出す（シートを開いたまま出せる。保存に失敗しても入力中のシートが閉じない。監査 B04）
+        .onChange(of: model.errorMessage) { _, m in
+            guard let m else { return }
+            ErrorPresenter.show(m) { model.errorMessage = nil }
+        }
+        // 操作の結果は画面の下（タブの上）に出す。「元に戻す」は6秒残す。VoiceOver の時は自分で閉じるまで残す（監査 UI08）
+        .overlay(alignment: bottomToast ? .bottom : .top) {
             if let t = model.toast {
                 HStack(spacing: 10) {
                     Image(systemName: model.undoToast ? "checkmark.circle.fill" : "info.circle.fill")
                         .font(.title3).foregroundStyle(model.undoToast ? Color.green : Color.accentColor)
                         .symbolEffect(.bounce, value: t)
-                    Text(t).font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text(t).font(.subheadline.weight(.semibold)).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
                     if model.undoToast, model.undoReason != nil {
                         Button("元に戻す") { model.undoToast = false; model.undo() }
                             .font(.subheadline.weight(.bold)).foregroundStyle(Color.accentColor)
+                            .frame(minHeight: 44)
                     }
+                    Button { withAnimation { model.toast = nil; model.undoToast = false } } label: { Image(systemName: "xmark").font(.caption.weight(.bold)).foregroundStyle(.secondary).frame(width: 32, height: 44) }
+                        .accessibilityLabel("閉じる")
                 }
-                .padding(.horizontal, 16).padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-                .padding(.top, 8).padding(.horizontal, 16)
-                .transition(.move(edge: .top).combined(with: .opacity).combined(with: .scale(scale: 0.8, anchor: .top)))
+                .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 4)
+                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+                .shadow(color: .black.opacity(0.15), radius: 12, y: 4)
+                .padding(.horizontal, 16).padding(bottomToast ? .bottom : .top, bottomToast ? 96 : 8)
+                .transition(.move(edge: bottomToast ? .bottom : .top).combined(with: .opacity))
                 .task(id: t) {
-                    try? await Task.sleep(for: .seconds(model.undoToast ? 4.5 : 2.4))
+                    if UIAccessibility.isVoiceOverRunning { return }
+                    try? await Task.sleep(for: .seconds(model.undoToast ? (bottomToast ? 6.5 : 4.5) : (bottomToast ? 3 : 2.4)))
                     withAnimation { model.toast = nil; model.undoToast = false }
                 }
             }
@@ -69,7 +81,13 @@ struct RootView: View {
                         VStack(spacing: 16) {
                             Image(systemName: "lock.fill").font(.largeTitle)
                             Text("My Money はロックされています").font(.headline)
-                            Button("ロックを解除") { unlock() }.buttonStyle(.borderedProminent)
+                            if let lockProblem {
+                                Text(lockProblem).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 32)
+                            }
+                            Button("もう一度試す") { unlock() }.buttonStyle(.borderedProminent)
+                            if lockProblem?.contains("パスコードが設定されていない") == true {
+                                Button("設定アプリを開く") { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } }
+                            }
                         }
                     }
                 }
@@ -77,8 +95,15 @@ struct RootView: View {
         }
         .animation(model.doc.feedbackSettings.motion ? .snappy : nil, value: model.toast)
         // 操作フィードバックで「アニメーション」を切った時は、画面内の動きを止める
-        .transaction { if !model.doc.feedbackSettings.motion { $0.disablesAnimations = true; $0.animation = nil } }
+        .modifier(MotionPolicy(appMotion: model.doc.feedbackSettings.motion, followOS: motionBeta))
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
+        .task(id: phase == .active && !locked) {
+            guard phase == .active, !locked else { return }
+            while !Task.isCancelled {
+                await MoneyChatGPTConnection.shared.syncIfConnected(model)
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
         .onOpenURL { model.open($0) }
         .onAppear {
             #if DEBUG
@@ -126,12 +151,29 @@ struct RootView: View {
     }
 
     /// Face ID / Touch ID / パスコードで解除（Web 版のパスコードの代わり）
+    /// 端末の認証で解除する。認証が使えない・取り消した・失敗した時は閉じたまま（監査 B07）
     private func unlock() {
         let ctx = LAContext()
         var err: NSError?
-        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else { locked = false; return }
-        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "家計のデータを表示します") { ok, _ in
-            Task { @MainActor in if ok { locked = false } }
+        guard ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &err) else {
+            lockProblem = Self.lockMessage(err)
+            Diagnostics.record(.lock, ok: false, "認証を使えない")
+            return
+        }
+        ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "家計のデータを表示します") { ok, e in
+            Task { @MainActor in
+                if ok { locked = false; lockProblem = nil; Diagnostics.record(.lock, ok: true, "解除") }
+                else { lockProblem = Self.lockMessage(e as NSError?); Diagnostics.record(.lock, ok: false, "解除できなかった") }
+            }
+        }
+    }
+    static func lockMessage(_ e: NSError?) -> String {
+        switch LAError.Code(rawValue: e?.code ?? 0) {
+        case .passcodeNotSet: return "この iPhone にパスコードが設定されていないため、確認できません。設定アプリでパスコードを設定してください。"
+        case .biometryLockout: return "Face ID が一時的に使えません。端末のパスコードで解除してください。"
+        case .userCancel, .appCancel, .systemCancel: return "確認を取り消しました。もう一度お試しください。"
+        case .authenticationFailed: return "確認できませんでした。もう一度お試しください。"
+        default: return "確認できませんでした。（\(e?.localizedDescription ?? "不明")）"
         }
     }
 }
@@ -151,10 +193,13 @@ struct EntryButton: ViewModifier {
                     .background(Color.accentColor.gradient, in: Circle())
                     .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
             }
-            .accessibilityLabel("入力する")
+            .accessibilityLabel("支出を入力")
+            .accessibilityHint("長押しで、臨時収入・残高・給与・カード請求を選べます")
             .padding(.trailing, 20).padding(.bottom, 16)
             .contextMenu {
-                ForEach(EntryMode.allCases) { m in Button { model.entryMode = m } label: { Label(m.label, systemImage: m.symbol) } }
+                Section("新しく記録する") {
+                    ForEach(EntryMode.allCases) { m in Button { model.entryMode = m } label: { Label(m.label, systemImage: m.symbol) } }
+                }
             }
         }
     }
@@ -178,3 +223,58 @@ extension RootView {
     }
 }
 #endif
+
+
+/// 保存先に問題がある時に、ずっと出しておく帯（監査 B02）
+struct LedgerProblemBanner: View {
+    @Environment(AppModel.self) private var model
+    @State private var confirm = false
+    var body: some View {
+        let temporary: Bool = { if case .temporary = model.ledgerMode { return true }; return false }()
+        VStack(alignment: .leading, spacing: 6) {
+            Label(temporary ? "一時編集中：変更は保存されません" : "読み取り専用：変更は保存できません", systemImage: "externaldrive.badge.exclamationmark")
+                .font(.subheadline.weight(.bold))
+            Text(model.ledgerMode.problem ?? "").font(.caption).lineLimit(3)
+            HStack {
+                if !temporary { Button("保存しない一時編集にする") { confirm = true }.font(.caption.weight(.semibold)) }
+                Spacer()
+                Text("アプリを終了して開き直すと、もう一度読み込みます").font(.caption2).opacity(0.8)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(temporary ? Color.orange : Color.red)
+        .alert("保存しない一時編集にしますか？", isPresented: $confirm) {
+            Button("一時編集にする", role: .destructive) { model.allowTemporaryEditing() }
+            Button("キャンセル", role: .cancel) {}
+        } message: { Text("端末に保存してある記録には触れません。この画面での変更は、アプリを閉じると消えます。") }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+
+/// エラーを、画面の一番上の別の窓に出す（SwiftUI のシートの重なりと関係なく出る）
+@MainActor
+enum ErrorPresenter {
+    private static var window: UIWindow?
+    static func show(_ message: String, onClose: @escaping () -> Void) {
+        guard window == nil, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })
+                ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { onClose(); return }
+        let w = UIWindow(windowScene: scene)
+        w.windowLevel = .alert + 1
+        w.backgroundColor = .clear
+        let root = UIViewController()
+        root.view.backgroundColor = .clear
+        w.rootViewController = root
+        w.makeKeyAndVisible()
+        window = w
+        let a = UIAlertController(title: "お知らせ", message: message, preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "OK", style: .cancel) { _ in
+            window?.isHidden = true
+            window = nil
+            onClose()
+        })
+        root.present(a, animated: true)
+    }
+}

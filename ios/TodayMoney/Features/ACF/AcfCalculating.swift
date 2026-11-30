@@ -6,7 +6,7 @@ struct AcfCalculatingView: View {
     @State private var draw: CGFloat = 0
     @State private var spin = false
     @State private var step = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motionReduced) private var reduceMotion
     private let steps = ["口座の残高を集めています", "給与と入金の予定を並べています", "カードの引落を計算しています", "固定支払い・大型支出を足しています", "日ごとの残高を予測しています"]
 
     var body: some View {
@@ -71,7 +71,7 @@ struct AcfDrawingLine: Shape {
 /// カードの中の小さな「計算中」（ホームの ACF カード・支払いタブなど）
 struct AcfCalculatingInline: View {
     @State private var draw: CGFloat = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motionReduced) private var reduceMotion
     var body: some View {
         HStack(spacing: 12) {
             AcfDrawingLine(progress: draw)
@@ -91,14 +91,19 @@ struct AcfCalculatingInline: View {
 
 /// ACFセンターで計算し直している間に上に出す小さな印
 struct AcfRecalcPill: View {
+    var at: Date?
     var body: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text("計算し直しています").font(.footnote.weight(.semibold))
+            VStack(alignment: .leading, spacing: 0) {
+                Text("計算し直しています").font(.footnote.weight(.semibold))
+                Text(at.map { "下は前回の見込み（\($0.formatted(date: .omitted, time: .shortened))時点）" } ?? "下は前回の見込み").font(.caption2).foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
         .acfGlass(Capsule())
         .transition(.move(edge: .top).combined(with: .opacity))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -106,7 +111,7 @@ struct AcfRecalcPill: View {
 struct AcfReveal: ViewModifier {
     var index: Int
     @State private var shown = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motionReduced) private var reduceMotion
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)

@@ -186,18 +186,24 @@ struct TransactionActions: ViewModifier {
     @Environment(AppModel.self) private var model
     let t: Transaction
     @State private var confirmDelete = false
+    @State private var confirmAgain = false
 
     func body(content: Content) -> some View {
         content
             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                 Button(role: .destructive) { delete() } label: { Label("削除", systemImage: "trash") }
             }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                if t.amount > 0 { Button { again() } label: { Label("今日もう一度", systemImage: "arrow.clockwise") }.tint(.blue) }
+            // 「今日もう一度」は金額と支払い方法を確かめてから記録する（いっぱいまでスワイプしても即確定しない。監査 UI07）
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                if t.amount > 0 { Button { confirmAgain = true } label: { Label("今日もう一度", systemImage: "arrow.clockwise") }.tint(.blue) }
             }
+            .confirmationDialog("今日の分として記録しますか？", isPresented: $confirmAgain, titleVisibility: .visible) {
+                Button("\(t.amount.yen) を記録") { again() }
+                Button("キャンセル", role: .cancel) {}
+            } message: { Text("\(t.merchant.isEmpty ? t.category : t.merchant)・\(t.category)・\(model.doc.paymentLabel(method: t.paymentMethod, id: t.paymentId))") }
             .contextMenu {
                 if t.amount > 0 {
-                    Button { again() } label: { Label("今日もう一度記録（\(t.amount.yen)）", systemImage: "arrow.clockwise") }
+                    Button { confirmAgain = true } label: { Label("今日もう一度記録（\(t.amount.yen)）", systemImage: "arrow.clockwise") }
                 }
                 Button { UIPasteboard.general.string = String(Int(abs(t.amount).rounded())) } label: { Label("金額をコピー", systemImage: "doc.on.doc") }
                 if !t.merchant.isEmpty { Button { UIPasteboard.general.string = t.merchant } label: { Label("店名をコピー", systemImage: "textformat") } }
@@ -210,14 +216,15 @@ struct TransactionActions: ViewModifier {
 
     private func delete() {
         let id = t.id
-        model.change("支出の削除") { d, now, today in d.deleteTransaction(id, now: now, today: today) }
+        guard model.change("支出の削除", { d, now, today in d.deleteTransaction(id, now: now, today: today) }) else { return }
+        // 削除は6秒のあいだ「元に戻す」で取り消せる（監査 UI07・UI08）
         model.done("\(t.merchant.isEmpty ? t.category : t.merchant) を削除しました")
     }
     private func again() {
         let x = t
-        model.change("支出の記録") { d, now, today in
+        guard model.change("支出の記録", { d, now, today in
             d.recordExpense(date: today, amount: x.amount, category: x.category, merchant: x.merchant, paymentMethod: x.paymentMethod, paymentId: x.paymentId, memo: x.memo, now: now, today: today)
-        }
+        }) else { return }
         model.done("\(x.merchant.isEmpty ? x.category : x.merchant) \(x.amount.yen) を今日の分として記録しました")
     }
 }

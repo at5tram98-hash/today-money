@@ -410,7 +410,7 @@ struct GoalDaySheet: View {
         .navigationTitle(Format.dayLabel(date)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) { Button("決定") { commit(); dismiss() }.bold() }
+            ToolbarItem(placement: .confirmationAction) { Button("決定") { commit(); if model.saveSucceeded { dismiss() } }.bold() }
         }
         .onAppear { value = plan.dailyPlan[day] ?? 0 }
     }

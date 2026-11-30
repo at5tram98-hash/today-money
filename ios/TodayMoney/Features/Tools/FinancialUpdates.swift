@@ -14,6 +14,9 @@ struct FinancialUpdatesView: View {
     @State private var detail: Sheet?
     @State private var confirmLeave = false
     @FocusState private var focus: String?
+    /// 金額を消して空のままの行（空のままは保存しない。監査 B05）
+    @State private var emptyRows: Set<String> = []
+    @State private var reviewing = false
 
     enum Sheet: Identifiable {
         case bank(String), card(String, String), salary(String)
@@ -72,7 +75,7 @@ struct FinancialUpdatesView: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取り消す") { drafts = [:]; focus = nil } }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("保存") { save(rows) }.bold().disabled(changed.isEmpty)
+                Button("保存") { review(rows) }.bold().disabled(changed.isEmpty)
             }
             ToolbarItemGroup(placement: .keyboard) {
                 Button { move(-1, rows) } label: { Image(systemName: "chevron.up") }.disabled(index(rows) == 0)
@@ -83,9 +86,9 @@ struct FinancialUpdatesView: View {
         }
         .safeAreaInset(edge: .bottom) {
             if !changed.isEmpty && focus == nil {
-                Button { save(rows) } label: {
+                Button { review(rows) } label: {
                     VStack(spacing: 2) {
-                        Text("\(changed.count)件を保存").font(.headline)
+                        Text("\(changed.count)件を確認して保存").font(.headline)
                         Text("合計の変化 \(signedYen(delta))").font(.caption).opacity(0.85)
                     }
                     .frame(maxWidth: .infinity).padding(.vertical, 6)
@@ -96,6 +99,7 @@ struct FinancialUpdatesView: View {
             }
         }
         .animation(.snappy, value: changed.count)
+        .sheet(isPresented: $reviewing) { reviewSheet(rows).presentationDetents([.medium, .large]) }
         .sheet(item: $detail) { s in
             NavigationStack {
                 switch s {
@@ -144,7 +148,8 @@ struct FinancialUpdatesView: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
                     Text("¥").font(.title3.weight(.semibold)).foregroundStyle(.secondary).fixedSize()
-                    AmountInput(value: Binding(get: { drafts[r.id] ?? r.current }, set: { drafts[r.id] = $0 }), font: .title2.weight(.semibold))
+                    AmountInput(value: Binding(get: { drafts[r.id] ?? r.current }, set: { drafts[r.id] = $0 }), font: .title2.weight(.semibold),
+                                onEmptyChange: { e in if e { emptyRows.insert(r.id) } else { emptyRows.remove(r.id) } })
                         .multilineTextAlignment(.trailing)
                         .focused($focus, equals: r.id)
                         .frame(maxWidth: .infinity)
@@ -192,6 +197,46 @@ struct FinancialUpdatesView: View {
                     sub: "\(Format.shortDay(doc.effectiveDate(r)))・\(doc.status(r, today: today).rawValue)\(r.status == "入金済" ? "・受取額" : "・予定額")",
                     current: doc.expectedOrReceived(r, today: today), tint: .green, symbol: "yensign.circle.fill", sheet: .salary(r.id))
             }
+        }
+    }
+
+    /// 保存の前に、変わる行を「今 → 新しい額」で並べて見せる（監査 UI09）
+    private func review(_ rows: [Row]) {
+        focus = nil
+        if !emptyRows.isEmpty { model.errorMessage = "金額が空の行があります。金額を入れるか、その行を元に戻してください。"; Feedback.play(.warning); return }
+        reviewing = true
+    }
+
+    private func reviewSheet(_ rows: [Row]) -> some View {
+        let changed = rows.filter { r in drafts[r.id].map { $0 != r.current } ?? false }
+        return NavigationStack {
+            List {
+                Section {
+                    ForEach(changed) { r in
+                        let v = drafts[r.id] ?? r.current
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(r.title).font(.subheadline.weight(.semibold))
+                            HStack {
+                                Text(r.current.yen).foregroundStyle(.secondary).strikethrough()
+                                Image(systemName: "arrow.right").font(.caption).foregroundStyle(.secondary)
+                                Text(v.yen).bold()
+                                Spacer()
+                                Text(signedYen(v - r.current)).font(.caption.weight(.semibold)).foregroundStyle(v > r.current ? .orange : .green)
+                            }
+                            .monospacedDigit()
+                        }
+                    }
+                } header: { Text("変わる項目（\(changed.count)件）") } footer: {
+                    Text(kind == "banks" ? "口座残高は、入力した額に置き換えます。入力した時刻より後に記録した取引だけが、この残高から増減します。"
+                         : kind == "cards" ? "カードの請求額は、入力した額で「確定」にします（支払済みの請求は支払済みのまま額だけ直します）。"
+                         : "入金済みの給与は受取額を、予定の給与は予定額を、入力した額で上書きします。")
+                }
+                Section {
+                    Button { reviewing = false; save(rows) } label: { Text("\(changed.count)件をまとめて保存").bold().frame(maxWidth: .infinity) }
+                } footer: { Text("まとめて1回で保存します。1件でも保存できなかった時は、どれも変えずにこの画面に戻ります。") }
+            }
+            .navigationTitle("保存の確認").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("戻る") { reviewing = false } } }
         }
     }
 
