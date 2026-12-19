@@ -8,8 +8,8 @@
         <string>/bin/zsh</string>
         <string>/Users/fujiiyuuki/Library/Application Support/MyMoneyResign/mymoney-resign.sh</string>
     </array>
-    <!-- 3時間ごと・ログインしたとき。署名の期限が近いときだけ入れ直す -->
-    <key>StartInterval</key><integer>10800</integer>
+    <!-- 15分ごと・ログインしたとき。期限まで4日を切ったら待機版をつくり、iPhone が見えた時に入れる -->
+    <key>StartInterval</key><integer>900</integer>
     <key>RunAtLoad</key><true/>
     <key>StandardOutPath</key><string>/Users/fujiiyuuki/Library/Logs/MyMoney/launchd.out.log</string>
     <key>StandardErrorPath</key><string>/Users/fujiiyuuki/Library/Logs/MyMoney/launchd.err.log</string>

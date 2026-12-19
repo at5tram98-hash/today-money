@@ -36,7 +36,10 @@ struct RootView: View {
         }
         .animation(.spring(response: 0.48, dampingFraction: 0.88), value: model.acfCenter == nil)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !model.ledgerMode.isWritable { LedgerProblemBanner() }
+            VStack(spacing: 0) {
+                if !model.ledgerMode.isWritable { LedgerProblemBanner() }
+                if LaunchGuard.shared.safeMode { SafeModeBanner() }
+            }
         }
         .sheet(item: $model.entryMode) { mode in EntrySheet(mode: mode).presentationDetents([.large]) }
         // エラーは別の窓に出す（シートを開いたまま出せる。保存に失敗しても入力中のシートが閉じない。監査 B04）
@@ -98,7 +101,7 @@ struct RootView: View {
         .modifier(MotionPolicy(appMotion: model.doc.feedbackSettings.motion, followOS: motionBeta))
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
         .task(id: phase == .active && !locked) {
-            guard phase == .active, !locked else { return }
+            guard phase == .active, !locked, !LaunchGuard.shared.safeMode else { return }
             while !Task.isCancelled {
                 await MoneyChatGPTConnection.shared.syncIfConnected(model)
                 try? await Task.sleep(for: .seconds(20))
@@ -137,11 +140,13 @@ struct RootView: View {
             Self.seedStatementForTesting(model)
             #endif
             if lockEnabled { locked = true; unlock() }
+            LaunchGuard.shared.appeared()
         }
         .onChange(of: phase) { _, p in
             if p == .active { model.runScheduled(); Task { await Notifications.reschedule(doc: model.doc) } }
             // 再ロック：バックグラウンドにいた時間が設定以上ならロック（Web 版 security.relock）
             if p == .background && backgroundAt == nil { backgroundAt = Date() }
+            if p == .background { LaunchGuard.shared.markStable() }
             if p == .active {
                 if lockEnabled, let at = backgroundAt, let limit = (Relock(rawValue: relock) ?? .immediate).seconds, Date().timeIntervalSince(at) >= limit { locked = true }
                 backgroundAt = nil
@@ -224,6 +229,39 @@ extension RootView {
 }
 #endif
 
+
+/// 安全モードで開いた時の帯（My Money 3.0）
+struct SafeModeBanner: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "shield.lefthalf.filled").font(.title3.weight(.semibold))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("安全モードで開きました").font(.subheadline.weight(.bold))
+                Text("起動直後の終了が続いたため、自動の反映と連携を止めています。記録はそのまま残っています。")
+                    .font(.caption).opacity(0.9).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    Button("ふだんどおりに戻す") {
+                        withAnimation(.snappy) { LaunchGuard.shared.leaveSafeMode() }
+                        model.runScheduled()
+                    }
+                    .font(.caption.weight(.bold))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.white.opacity(0.22), in: Capsule())
+                    Button("バックアップ") { model.tab = .more }
+                        .font(.caption.weight(.semibold))
+                }
+                .padding(.top, 2)
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.white)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [.indigo, .purple], startPoint: .leading, endPoint: .trailing))
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
 
 /// 保存先に問題がある時に、ずっと出しておく帯（監査 B02）
 struct LedgerProblemBanner: View {

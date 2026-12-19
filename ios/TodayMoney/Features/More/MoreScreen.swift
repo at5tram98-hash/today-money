@@ -63,6 +63,7 @@ struct MoreScreen: View {
                 }
                 Section {
                     LabeledContent("版", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+                    if Signing.expiry != nil { SigningStatusRow() }
                 }
             }
             .entryButton()
@@ -582,5 +583,42 @@ struct SnapshotsView: View {
         .confirmationDialog("この時点の状態に戻しますか？", isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }), titleVisibility: .visible) {
             Button("戻す", role: .destructive) { if let t = target { model.restore(t) }; target = nil }
         } message: { Text("今の状態も復元ポイントに残ります。") }
+    }
+}
+
+
+/// 署名の期限（Mac の自動署名が更新すると延びる。My Money 3.0）
+private struct SigningStatusRow: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 600)) { ctx in
+            let left = Signing.hoursLeft(now: ctx.date) ?? 0
+            let tint: Color = left < 24 ? .red : left < 72 ? .orange : .green
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().stroke(tint.opacity(0.18), lineWidth: 4)
+                    Circle().trim(from: 0, to: max(0.02, min(1, Double(left) / 168)))
+                        .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Image(systemName: left < 24 ? "exclamationmark" : "checkmark.seal.fill")
+                        .font(.caption.weight(.bold)).foregroundStyle(tint)
+                }
+                .frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("署名の期限").font(.subheadline.weight(.semibold))
+                    Text(left < 24 ? "Mac の近くで iPhone のロックを外すと自動で更新します"
+                         : "Mac が期限の4日前から自動で更新します")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(left >= 24 ? "あと\(left / 24)日" : "あと\(max(0, left))時間")
+                        .font(.subheadline.weight(.bold)).monospacedDigit().foregroundStyle(tint)
+                    if let e = Signing.expiry {
+                        Text(e.formatted(.dateTime.month().day().hour().minute())).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 }

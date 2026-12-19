@@ -56,7 +56,7 @@ enum Notifications {
                   (r.trigger as? UNCalendarNotificationTrigger)?.dateComponents == comps(n) else { return nil }
             return r.identifier
         })
-        let stale = pending.map(\.identifier).filter { !same.contains($0) }
+        let stale = pending.map(\.identifier).filter { !same.contains($0) && !$0.hasPrefix(Signing.idPrefix) }
         if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: stale) }
         var failed = 0
         for n in plan where !same.contains(n.id) {
@@ -69,8 +69,9 @@ enum Notifications {
             catch { failed += 1 }
         }
         guard gen == generation else { return }
+        await Signing.schedule(center: center, now: now)
         // 照合：予約された ID が計画と同じか
-        let after = Set(await center.pendingNotificationRequests().map(\.identifier))
+        let after = Set(await center.pendingNotificationRequests().map(\.identifier).filter { !$0.hasPrefix(Signing.idPrefix) })
         let missing = Set(plan.map(\.id)).subtracting(after).count
         lastResult = Result(at: now, planned: plan.count, scheduled: plan.count - missing, failed: max(failed, missing), authorized: true)
         Diagnostics.record(.notify, ok: missing == 0 && failed == 0, "計画\(plan.count)・予約\(plan.count - missing)・失敗\(max(failed, missing))")
