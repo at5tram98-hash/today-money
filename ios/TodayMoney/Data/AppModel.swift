@@ -161,6 +161,8 @@ final class AppModel {
     func runScheduled() {
         // 読み取り専用の時は自動の反映をしない（保存できないので、起動のたびにエラーを出さない）
         guard ledgerMode.isWritable else { return }
+        // 安全モードの時も止める（起動直後に落ち続けた原因になりやすい自動処理）
+        guard !LaunchGuard.shared.safeMode else { return }
         let now = Date(), today = Dates.ymd(now)
         var next = doc
         // 廃止した「カレンダーからシフト」の設定（iOS 版だけの項目）を消す。Web 版の設定は触らない

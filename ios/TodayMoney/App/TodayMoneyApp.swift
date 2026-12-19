@@ -38,6 +38,9 @@ extension AppModel {
         // 試験用：起動引数 -simulateUnreadable で「保存先を読めない」状態を作る（監査 T01・B02）
         if ProcessInfo.processInfo.arguments.contains("-simulateUnreadable") { unavailable = "試験用に保存先を読めない状態にしています（-simulateUnreadable）" }
         #endif
+        // 起動の見張り（落ち続けたら安全モード）と、異常終了の記録（My Money 3.0）
+        LaunchGuard.shared.begin()
+        CrashWatcher.shared.start()
         let model = AppModel.live(container: container, unavailable: unavailable)
         NotificationRouter.shared.model = model
         UNUserNotificationCenter.current().delegate = NotificationRouter.shared

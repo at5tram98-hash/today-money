@@ -5,7 +5,7 @@ import TodayMoneyCore
 /// 残すのは「何をして・成功したか・結果の種類」だけ。金額・お店・件名・銀行名・トークンは書かない。
 /// その他 › データとバックアップ › 診断レポート から本人が書き出せる。
 enum Diagnostics {
-    enum Kind: String, Codable { case launch = "起動", save = "保存", backup = "バックアップ", gmail = "Gmail同期", gmailAuth = "Gmail認証", notify = "通知予約", acf = "ACF計算", lock = "ロック" }
+    enum Kind: String, Codable { case launch = "起動", save = "保存", backup = "バックアップ", gmail = "Gmail同期", gmailAuth = "Gmail認証", notify = "通知予約", acf = "ACF計算", lock = "ロック", crash = "異常終了", hang = "応答なし" }
     struct Entry: Codable { var at: Date; var kind: Kind; var ok: Bool; var detail: String }
 
     private static let limit = 300
