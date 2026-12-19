@@ -103,7 +103,7 @@ FORCE=0; [[ "${1:-}" == "--force" ]] && FORCE=1
 # ---------- 0. Xcode の Apple ID を毎回確かめる ----------
 # サインインが外れていると署名を取り直せない。期限よりずっと前（気づいた時点）から知らせておく
 has_account() {
-  defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | grep -q '@'
+  defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | grep -qE '@|identifier = '
 }
 if has_account; then
   clear_notify account
