@@ -228,9 +228,9 @@ public extension MoneyDocument {
 
 // MARK: - 計算の土台（必須の入出金だけの日別の残高）
 
-public struct AcfEvent: Equatable, Sendable { public var label: String; public var amount: Double; public var type: String }
+public struct AcfEvent: Encodable, Equatable, Sendable { public var label: String; public var amount: Double; public var type: String }
 
-public struct AcfRow: Equatable, Sendable, Identifiable {
+public struct AcfRow: Encodable, Equatable, Sendable, Identifiable {
     public var id: String { date }
     public var date: String
     public var openingBalance = 0.0
@@ -258,7 +258,7 @@ public struct AcfRow: Equatable, Sendable, Identifiable {
     public var otherMandatory: Double { max(0, mandatoryOutflow - cardPayment) }
 }
 
-public struct AcfCardPart: Equatable, Sendable { public var cardId: String; public var amount: Double; public var due: String; public var billingMonth: String }
+public struct AcfCardPart: Encodable, Equatable, Sendable { public var cardId: String; public var amount: Double; public var due: String; public var billingMonth: String }
 
 /// カードの1回の請求（請求月ごと）の控え
 struct AcfCardKey {
@@ -708,7 +708,7 @@ struct AcfEngine {
 
 // MARK: - 予測
 
-public struct AcfRisk: Equatable, Sendable, Identifiable {
+public struct AcfRisk: Encodable, Equatable, Sendable, Identifiable {
     public var id: String { "\(severity)|\(title)|\(date)" }
     public var severity: String   // critical / warning / watch
     public var title: String
@@ -1081,7 +1081,7 @@ public extension MoneyDocument {
 }
 
 public struct AcfIndex: Sendable {
-    public struct Event: Sendable, Identifiable, Equatable {
+    public struct Event: Encodable, Sendable, Identifiable, Equatable {
         public var label: String; public var amount: Double; public var date: String; public var income: Bool
         public var id: String { "\(date)|\(label)|\(amount)|\(income)" }
     }

@@ -103,9 +103,15 @@ struct RootView: View {
         .task(id: phase == .active && !locked) {
             guard phase == .active, !locked, !LaunchGuard.shared.safeMode else { return }
             while !Task.isCancelled {
-                await MoneyChatGPTConnection.shared.syncIfConnected(model)
-                try? await Task.sleep(for: .seconds(20))
+                let link = MoneyChatGPTConnection.shared
+                await link.refreshIfNeeded(model)
+                try? await Task.sleep(for: .seconds(link.message == nil ? 4 : 15))
             }
+        }
+        .task(id: phase == .active && !locked ? model.revision : nil) {
+            guard phase == .active, !locked, !LaunchGuard.shared.safeMode else { return }
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            await MoneyChatGPTConnection.shared.refreshIfNeeded(model, changesOnly: true)
         }
         .onOpenURL { model.open($0) }
         .onAppear {
